@@ -22,6 +22,7 @@ public class Player : MonoBehaviour
     public float groundCheckRadius = 0.12f;
 
     private float horizontalInput;
+    private int lastPressedHorizontalDirection;
     private bool isGrounded;
     private bool wasGrounded;
     private bool jumpConsumed;
@@ -64,11 +65,46 @@ public class Player : MonoBehaviour
             groundLeaveTimer = 0.1f;
         }
 
-        // Read the configured legacy Input Manager axis every frame. This avoids
-        // stale direction state if the window loses focus while a key is held.
-        horizontalInput = Input.GetAxisRaw("Horizontal");
+        // Read keyboard keys directly through Unity's legacy Input API so the
+        // player remains controllable even if the Horizontal axis is customized.
+        bool moveLeft = Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow);
+        bool moveRight = Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow);
+        bool leftPressed = Input.GetKeyDown(KeyCode.A) || Input.GetKeyDown(KeyCode.LeftArrow);
+        bool rightPressed = Input.GetKeyDown(KeyCode.D) || Input.GetKeyDown(KeyCode.RightArrow);
 
-        if (Input.GetButtonDown("Jump"))
+        // Remember the most recently pressed direction so holding A and D
+        // together keeps the direction of the key pressed last.
+        if (leftPressed)
+        {
+            lastPressedHorizontalDirection = -1;
+        }
+
+        if (rightPressed)
+        {
+            lastPressedHorizontalDirection = 1;
+        }
+
+        if (moveLeft || moveRight)
+        {
+            if (moveLeft && moveRight)
+            {
+                horizontalInput = lastPressedHorizontalDirection;
+            }
+            else
+            {
+                horizontalInput = moveLeft ? -1f : 1f;
+            }
+        }
+        else
+        {
+            horizontalInput = Input.GetAxisRaw("Horizontal");
+        }
+
+        // W and Up are jump aliases for the usual WASD / arrow-key layout;
+        // Space and any configured legacy Jump binding continue to work too.
+        if (Input.GetButtonDown("Jump")
+            || Input.GetKeyDown(KeyCode.W)
+            || Input.GetKeyDown(KeyCode.UpArrow))
         {
             jumpPreinput = 0.15f;
         }
