@@ -44,6 +44,7 @@ GameObject:
   - component: {fileID: 5023296220106844142}
   - component: {fileID: 6951265456774449504}
   - component: {fileID: 5113055008304572103}
+  - component: {fileID: 4512772823754187330}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -136,6 +137,13 @@ MonoBehaviour:
     serializedVersion: 2
     m_Bits: 256
   groundCheckRadius: 0.12
+  attackDamage: 10
+  attackDelay: 0.12
+  attackSize: {x: 1.5, y: 1.6}
+  attackReach: 0.8
+  attackLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
 --- !u!70 &5113055008304572103
 CapsuleCollider2D:
   m_ObjectHideFlags: 0
@@ -173,6 +181,21 @@ CapsuleCollider2D:
   m_Offset: {x: 0, y: 0.24}
   m_Size: {x: 0.32, y: 0.48}
   m_Direction: 0
+--- !u!114 &4512772823754187330
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7697815041320726968}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 31e2dabc1731ec448aea8ecef9711370, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Health
+  maxHealth: 100
+  invulnerabilityDuration: 0.75
+  currentHealth: 100
 --- !u!1 &8437265577040511373
 GameObject:
   m_ObjectHideFlags: 0

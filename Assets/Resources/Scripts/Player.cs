@@ -1,6 +1,9 @@
+using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 
 [RequireComponent(typeof(Rigidbody2D), typeof(Animator))]
+[RequireComponent(typeof(Health))]
 public class Player : MonoBehaviour
 {
     private static readonly int OnGroundParameter = Animator.StringToHash("OnGround");
@@ -8,11 +11,14 @@ public class Player : MonoBehaviour
     private static readonly int JumpStartParameter = Animator.StringToHash("JumpStart");
     private static readonly int JumpAllParameter = Animator.StringToHash("JumpAll");
     private static readonly int AttackParameter = Animator.StringToHash("Attack");
+    private static readonly int AttackStepParameter = Animator.StringToHash("AttackStep");
     private static readonly int DieParameter = Animator.StringToHash("Die");
 
     private Rigidbody2D rb;
     private SpriteRenderer sr;
     private Animator anim;
+    private Health health;
+    private Collider2D bodyCollider;
 
     public float moveSpeed = 5f;
     public float jumpForce = 8f;
@@ -20,6 +26,20 @@ public class Player : MonoBehaviour
     public Transform groundCheck;
     public LayerMask groundLayer;
     public float groundCheckRadius = 0.12f;
+
+    [Header("Combat (world units)")]
+    [Min(1)] public int attackDamage = 10;
+    [Min(0f)] public float attackDelay = 0.12f;
+    public Vector2 attackSize = new Vector2(1.5f, 1.6f);
+    [Min(0f)] public float attackReach = 0.8f;
+    public LayerMask attackLayers = ~0;
+
+    private bool isAttacking;
+    private bool nextAttackIsDownSlash;
+    private Coroutine attackRoutine;
+    private Coroutine hitFlash;
+    public bool IsDead => isDead;
+    public bool IsAttacking => isAttacking;
 
     private float horizontalInput;
     private int lastPressedHorizontalDirection;
@@ -35,6 +55,27 @@ public class Player : MonoBehaviour
         rb = GetComponent<Rigidbody2D>();
         sr = GetComponentInChildren<SpriteRenderer>();
         anim = GetComponent<Animator>();
+        health = GetComponent<Health>();
+        bodyCollider = GetComponent<Collider2D>();
+    }
+
+    private void OnEnable()
+    {
+        health.Died += HandleDeath;
+        health.Damaged += OnDamaged;
+    }
+
+    private void OnDisable()
+    {
+        health.Died -= HandleDeath;
+        health.Damaged -= OnDamaged;
+        FinishAttack();
+        StopAllCoroutines();
+        hitFlash = null;
+        if (sr != null)
+        {
+            sr.color = Color.white;
+        }
     }
 
     private void Update()
@@ -109,14 +150,20 @@ public class Player : MonoBehaviour
             jumpPreinput = 0.15f;
         }
 
+        if (sr != null && Mathf.Abs(horizontalInput) > 0.01f)
+        {
+            sr.flipX = horizontalInput < 0f;
+        }
+
         if (Input.GetKeyDown(KeyCode.J) || Input.GetMouseButtonDown(0))
         {
             Attack();
         }
 
-        if (sr != null && Mathf.Abs(horizontalInput) > 0.01f)
+        if (transform.position.y < -20f)
         {
-            sr.flipX = horizontalInput < 0f;
+            Die();
+            return;
         }
 
         anim.SetBool(OnGroundParameter, isGrounded);
@@ -145,16 +192,92 @@ public class Player : MonoBehaviour
         }
     }
 
-    // Animation only; combat damage and hit detection are intentionally absent.
     public void Attack()
     {
-        if (!isDead)
+        if (isDead || isAttacking)
         {
-            anim.SetTrigger(AttackParameter);
+            return;
         }
+
+        // Lock immediately, before the Animator processes its trigger. Rejected
+        // clicks never queue a trigger or advance the alternating attack step.
+        isAttacking = true;
+        anim.SetInteger(AttackStepParameter, nextAttackIsDownSlash ? 1 : 0);
+        nextAttackIsDownSlash = !nextAttackIsDownSlash;
+        anim.ResetTrigger(AttackParameter);
+        anim.SetTrigger(AttackParameter);
+        float direction = sr != null && sr.flipX ? -1f : 1f;
+        attackRoutine = StartCoroutine(DealAttackDamage(direction));
+    }
+
+    // Called by PlayerAttackState when an attack finishes or is interrupted.
+    public void FinishAttack()
+    {
+        isAttacking = false;
+        if (attackRoutine != null)
+        {
+            StopCoroutine(attackRoutine);
+            attackRoutine = null;
+        }
+        anim.ResetTrigger(AttackParameter);
+    }
+
+    private IEnumerator DealAttackDamage(float direction)
+    {
+        yield return new WaitForSeconds(attackDelay);
+        if (isDead || !isAttacking)
+        {
+            attackRoutine = null;
+            yield break;
+        }
+        Vector2 center = bodyCollider != null ? (Vector2)bodyCollider.bounds.center : (Vector2)transform.position;
+        center += Vector2.right * (direction * attackReach);
+        var damaged = new HashSet<Health>();
+        var filter = new ContactFilter2D { useTriggers = true };
+        filter.SetLayerMask(attackLayers);
+        var hits = new List<Collider2D>();
+        Physics2D.OverlapBox(center, attackSize, 0f, filter, hits);
+        foreach (Collider2D hit in hits)
+        {
+            BeeEnemy bee = hit.GetComponentInParent<BeeEnemy>();
+            if (bee != null && bee.IsAlive && damaged.Add(bee.Health))
+            {
+                bee.Health.TakeDamage(attackDamage);
+            }
+        }
+        attackRoutine = null;
     }
 
     public void Die()
+    {
+        health.Kill();
+        HandleDeath();
+    }
+
+    private void OnDamaged()
+    {
+        if (hitFlash != null)
+        {
+            StopCoroutine(hitFlash);
+        }
+        hitFlash = StartCoroutine(FlashDamage());
+    }
+
+    private IEnumerator FlashDamage()
+    {
+        if (sr != null)
+        {
+            sr.color = new Color(1f, 0.45f, 0.45f);
+        }
+        yield return new WaitForSeconds(0.15f);
+        if (sr != null)
+        {
+            sr.color = Color.white;
+        }
+        hitFlash = null;
+    }
+
+    private void HandleDeath()
     {
         if (isDead)
         {
@@ -162,6 +285,13 @@ public class Player : MonoBehaviour
         }
 
         isDead = true;
+        FinishAttack();
+        StopAllCoroutines();
+        hitFlash = null;
+        if (sr != null)
+        {
+            sr.color = Color.white;
+        }
         horizontalInput = 0f;
         jumpPreinput = -1f;
         anim.ResetTrigger(AttackParameter);
