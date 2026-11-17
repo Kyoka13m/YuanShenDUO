@@ -1,0 +1,11 @@
+Swarm Guardian character art
+============================
+Base sprites: "Animated Pixel Adventurer" by rvros
+Source: https://rvros.itch.io/animated-pixel-hero
+License: free for personal & commercial game use (credit appreciated;
+         do not redistribute the raw sprites as a standalone asset pack).
+Modifications: recolored to a honey-gold palette, frames re-packed into
+horizontal sheets, roll frames bottom-aligned.
+
+HoneyBlob.png / HoneyPuddle.png: original procedural pixel art made for
+this project (CC0).

@@ -53,3 +53,7 @@ MonoBehaviour:
   minSpawnDistance: 4
   maxSpawnDistance: 7
   spawnHeightRange: {x: 0.4, y: 2}
+  guardianPrefab: {fileID: 9000000000000000007, guid: f8ea20c4cb0846b5ae0526a0f5bae5b0, type: 3}
+  killsToAwaken: 20
+  guardianDelay: 10
+  guardianSpawnDistance: 5

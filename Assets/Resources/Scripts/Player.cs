@@ -34,6 +34,23 @@ public class Player : MonoBehaviour
     [Min(0f)] public float attackReach = 0.8f;
     public LayerMask attackLayers = ~0;
 
+    [Header("Honey debuff")]
+    [Range(0.1f, 1f)] public float honeySlowFactor = 0.45f;
+
+    private int honeyZones;
+    public bool InHoney => honeyZones > 0;
+
+    // Called by HoneyPool triggers; counted so overlapping pools stack safely.
+    public void EnterHoney()
+    {
+        honeyZones++;
+    }
+
+    public void ExitHoney()
+    {
+        honeyZones = Mathf.Max(0, honeyZones - 1);
+    }
+
     private bool isAttacking;
     private bool nextAttackIsDownSlash;
     private Coroutine attackRoutine;
@@ -178,9 +195,10 @@ public class Player : MonoBehaviour
             return;
         }
 
-        rb.linearVelocity = new Vector2(horizontalInput * moveSpeed, rb.linearVelocity.y);
+        float speed = moveSpeed * (InHoney ? honeySlowFactor : 1f);
+        rb.linearVelocity = new Vector2(horizontalInput * speed, rb.linearVelocity.y);
 
-        if (jumpPreinput > 0f && groundLeaveTimer > 0f && !jumpConsumed)
+        if (jumpPreinput > 0f && groundLeaveTimer > 0f && !jumpConsumed && !InHoney)
         {
             bool coyoteJump = !isGrounded;
             jumpPreinput = -1f;
@@ -243,6 +261,12 @@ public class Player : MonoBehaviour
             if (bee != null && bee.IsAlive && damaged.Add(bee.Health))
             {
                 bee.Health.TakeDamage(attackDamage);
+                continue;
+            }
+            SwarmGuardian guardian = hit.GetComponentInParent<SwarmGuardian>();
+            if (guardian != null && guardian.IsAlive && !guardian.IsRolling && damaged.Add(guardian.Health))
+            {
+                guardian.Health.TakeDamage(attackDamage);
             }
         }
         attackRoutine = null;

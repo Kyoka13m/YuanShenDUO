@@ -15,10 +15,18 @@ public class BeeSpawner : MonoBehaviour
     [Min(0.5f)] public float maxSpawnDistance = 7f;
     public Vector2 spawnHeightRange = new Vector2(0.4f, 2f);
 
+    [Header("Swarm Guardian boss")]
+    public SwarmGuardian guardianPrefab;
+    [Min(1)] public int killsToAwaken = 20;
+    [Min(0f)] public float guardianDelay = 10f;
+    [Min(1f)] public float guardianSpawnDistance = 5f;
+
     private readonly List<BeeEnemy> spawnedBees = new List<BeeEnemy>();
     private Health playerHealth;
     private Collider2D playerCollider;
     private int spawnSequence;
+    private int beeKillCount;
+    private bool guardianAwakened;
 
     public int AliveCount
     {
@@ -81,7 +89,36 @@ public class BeeSpawner : MonoBehaviour
         bee.name = "Small Bee";
         bee.SetTarget(player);
         spawnedBees.Add(bee);
+        bee.Health.Died += OnBeeKilled;
         return bee;
+    }
+
+    private void OnBeeKilled()
+    {
+        beeKillCount++;
+        if (guardianAwakened || guardianPrefab == null || beeKillCount < killsToAwaken)
+        {
+            return;
+        }
+        guardianAwakened = true;
+        BossAnnouncement.Show("你惹怒了蜂群守护者");
+        StartCoroutine(AwakenGuardian());
+    }
+
+    private IEnumerator AwakenGuardian()
+    {
+        yield return new WaitForSeconds(guardianDelay);
+        if (player == null || playerHealth == null || playerHealth.IsDead)
+        {
+            yield break;
+        }
+        // Drop the guardian in on the side with more room, clamped to the arena.
+        float side = player.transform.position.x > 0f ? -1f : 1f;
+        float x = Mathf.Clamp(player.transform.position.x + side * guardianSpawnDistance, -8f, 8f);
+        Vector3 position = new Vector3(x, player.transform.position.y + 2.5f, 0f);
+        SwarmGuardian guardian = Instantiate(guardianPrefab, position, Quaternion.identity);
+        guardian.name = "Swarm Guardian";
+        guardian.SetTarget(player);
     }
 
     private void OnDrawGizmosSelected()
