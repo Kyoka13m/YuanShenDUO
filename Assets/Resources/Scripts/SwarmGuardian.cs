@@ -8,11 +8,17 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public class SwarmGuardian : MonoBehaviour
 {
-    private enum State { Chase, Melee, Roll, Honey, Summon, Dead }
+    private enum State { Chase, Melee, Roll, Honey, Summon, Hurt, Dead }
+
+    private const float InterruptedCastRetryDelay = 0.6f;
 
     [Header("Visuals")]
     public SpriteRenderer visual;
     [Min(1f)] public float framesPerSecond = 10f;
+    [SerializeField] private SpriteRenderer castCue;
+    [SerializeField] private SpriteRenderer secondSummonBee;
+    [SerializeField] private Sprite honeyCueSprite;
+    [SerializeField] private Sprite[] summonCueFrames;
 
     [Header("Movement (world units)")]
     [Min(0f)] public float moveSpeed = 3f;
@@ -49,12 +55,18 @@ public class SwarmGuardian : MonoBehaviour
     [Min(0.1f)] public float summonCooldown = 12f;
     [Min(0f)] public float summonWindup = 0.7f;
 
+    [Header("Hit reaction (seconds)")]
+    [SerializeField, Min(0f)] private float staggerDuration = 0.12f;
+    [SerializeField, Min(0f)] private float staggerCooldown = 1.35f;
+
     private Rigidbody2D body;
     private Health health;
     private CapsuleCollider2D hitbox;
     private Player target;
     private Health targetHealth;
     private Collider2D targetCollider;
+    private ContactFilter2D groundContacts;
+    private Rect beeSpawnArea;
 
     private Sprite[] idleFrames;
     private Sprite[] runFrames;
@@ -75,6 +87,7 @@ public class SwarmGuardian : MonoBehaviour
     private float nextSummonTime;
     private float nextJumpTime;
     private float hitUntil;
+    private float nextStaggerTime;
     private bool moving;
     private float phase;
 
@@ -87,6 +100,8 @@ public class SwarmGuardian : MonoBehaviour
         body = GetComponent<Rigidbody2D>();
         health = GetComponent<Health>();
         hitbox = GetComponent<CapsuleCollider2D>();
+        groundContacts.SetLayerMask(groundLayer);
+        groundContacts.SetNormalAngle(45f, 135f);
         if (visual == null)
         {
             visual = GetComponentInChildren<SpriteRenderer>();
@@ -111,6 +126,7 @@ public class SwarmGuardian : MonoBehaviour
     {
         health.Damaged -= OnDamaged;
         health.Died -= OnDied;
+        HideCastCue();
     }
 
     private void Start()
@@ -128,6 +144,11 @@ public class SwarmGuardian : MonoBehaviour
         target = player;
         targetHealth = player != null ? player.GetComponent<Health>() : null;
         targetCollider = player != null ? player.GetComponent<Collider2D>() : null;
+    }
+
+    public void SetBeeSpawnArea(Rect area)
+    {
+        beeSpawnArea = area;
     }
 
     private void Update()
@@ -182,6 +203,12 @@ public class SwarmGuardian : MonoBehaviour
                     EnterChase();
                 }
                 break;
+            case State.Hurt:
+                if (elapsed >= staggerDuration)
+                {
+                    EnterChase();
+                }
+                break;
             case State.Chase:
                 TryDodge();
                 break;
@@ -201,7 +228,9 @@ public class SwarmGuardian : MonoBehaviour
             visual.flipX = facing < 0;
         }
 
-        UpdateVisual(elapsed);
+        float animationTime = Time.time - stateStartedAt;
+        UpdateVisual(animationTime);
+        UpdateCastCue(animationTime);
     }
 
     private void FixedUpdate()
@@ -222,7 +251,7 @@ public class SwarmGuardian : MonoBehaviour
             ClampToArena();
             return;
         }
-        if (state == State.Melee || state == State.Honey || state == State.Summon)
+        if (state != State.Chase)
         {
             body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
             return;
@@ -304,9 +333,52 @@ public class SwarmGuardian : MonoBehaviour
 
     private void ShootHoney()
     {
-        Vector2 origin = body.position + new Vector2(facing * 0.55f, 0.95f);
         Vector2 velocity = new Vector2(facing * honeyLaunchVelocity.x, honeyLaunchVelocity.y);
-        HoneyProjectile.Create(origin, velocity, groundLayer, honeyPoolWidth, honeyPoolLifetime);
+        HoneyProjectile.Create(HoneyOrigin, velocity, groundLayer, honeyPoolWidth, honeyPoolLifetime);
+    }
+
+    private Vector2 HoneyOrigin => body.position + new Vector2(facing * 0.55f, 0.95f);
+
+    private void UpdateCastCue(float elapsed)
+    {
+        if (castCue == null) return;
+        if (!stateActionDone && state == State.Honey && honeyCueSprite != null)
+        {
+            float charge = Mathf.Clamp01(elapsed / Mathf.Max(0.01f, honeyWindup));
+            castCue.sprite = honeyCueSprite;
+            castCue.transform.position = HoneyOrigin + Vector2.up * (0.18f * (1f - charge));
+            castCue.transform.localScale = Vector3.one * Mathf.Lerp(0.48f, 0.8f, charge);
+            castCue.flipX = facing < 0;
+        }
+        else if (!stateActionDone && state == State.Summon && summonCueFrames != null && summonCueFrames.Length > 0)
+        {
+            float charge = Mathf.Clamp01(elapsed / Mathf.Max(0.01f, summonWindup));
+            float spread = Mathf.Lerp(0.16f, 0.065f, charge);
+            float height = 0.44f + 0.035f * Mathf.Sin(charge * Mathf.PI);
+            int frame = Mathf.FloorToInt(elapsed * 14f);
+            castCue.sprite = summonCueFrames[frame % summonCueFrames.Length];
+            castCue.transform.localPosition = new Vector3(-spread, height, 0f);
+            castCue.transform.localScale = Vector3.one * 0.36f;
+            castCue.flipX = true;
+            if (secondSummonBee != null)
+            {
+                secondSummonBee.sprite = summonCueFrames[(frame + summonCueFrames.Length / 2) % summonCueFrames.Length];
+                secondSummonBee.transform.localPosition = new Vector3(spread, height + 0.025f, 0f);
+                secondSummonBee.enabled = true;
+            }
+        }
+        else
+        {
+            if (castCue.enabled) HideCastCue();
+            return;
+        }
+        castCue.enabled = true;
+    }
+
+    private void HideCastCue()
+    {
+        if (castCue != null) castCue.enabled = false;
+        if (secondSummonBee != null) secondSummonBee.enabled = false;
     }
 
     private void SummonBees()
@@ -315,11 +387,23 @@ public class SwarmGuardian : MonoBehaviour
         {
             return;
         }
+        float centerX = body.position.x;
+        bool useSpawnArea = beeSpawnArea.width > 0f && beeSpawnArea.height > 0f;
+        if (useSpawnArea)
+        {
+            float halfSpan = Mathf.Min((summonCount - 1) * 0.45f, beeSpawnArea.width * 0.5f);
+            centerX = Mathf.Clamp(centerX, beeSpawnArea.xMin + halfSpan, beeSpawnArea.xMax - halfSpan);
+        }
         for (int i = 0; i < summonCount; i++)
         {
             float offsetX = (i - (summonCount - 1) * 0.5f) * 0.9f;
             float offsetY = 1.4f + (i % 2 == 1 ? 0.4f : 0f);
-            Vector3 position = (Vector2)body.position + new Vector2(offsetX, offsetY);
+            Vector2 position = new Vector2(centerX + offsetX, body.position.y + offsetY);
+            if (useSpawnArea)
+            {
+                position.x = Mathf.Clamp(position.x, beeSpawnArea.xMin, beeSpawnArea.xMax);
+                position.y = Mathf.Clamp(position.y, beeSpawnArea.yMin, beeSpawnArea.yMax);
+            }
             BeeEnemy bee = Instantiate(beePrefab, position, Quaternion.identity);
             bee.name = "Small Bee";
             bee.SetTarget(target);
@@ -328,8 +412,7 @@ public class SwarmGuardian : MonoBehaviour
 
     private bool IsGrounded()
     {
-        Bounds bounds = hitbox.bounds;
-        return Physics2D.Raycast(bounds.center, Vector2.down, bounds.extents.y + 0.12f, groundLayer);
+        return body.linearVelocity.y <= 0.05f && hitbox.IsTouching(groundContacts);
     }
 
     private void ClampToArena()
@@ -351,46 +434,42 @@ public class SwarmGuardian : MonoBehaviour
 
     private void UpdateVisual(float elapsed)
     {
-        bool hit = Time.time < hitUntil && state != State.Roll;
         Sprite[] frames;
         float animationTime;
         bool loop;
-        if (hit)
+        switch (state)
         {
-            frames = hurtFrames;
-            animationTime = Time.time - (hitUntil - 0.2f);
-            loop = false;
-        }
-        else
-        {
-            switch (state)
-            {
-                case State.Melee:
-                    frames = attackFrames;
-                    animationTime = elapsed;
-                    loop = false;
-                    break;
-                case State.Roll:
-                    frames = rollFrames;
-                    animationTime = elapsed;
-                    loop = true;
-                    break;
-                case State.Honey:
-                case State.Summon:
-                    frames = castFrames;
-                    animationTime = elapsed;
-                    loop = false;
-                    break;
-                default:
-                    frames = moving ? runFrames : idleFrames;
-                    animationTime = Time.time + phase;
-                    loop = true;
-                    break;
-            }
+            case State.Melee:
+                frames = attackFrames;
+                animationTime = elapsed;
+                loop = false;
+                break;
+            case State.Roll:
+                frames = rollFrames;
+                animationTime = elapsed;
+                loop = true;
+                break;
+            case State.Honey:
+            case State.Summon:
+                frames = castFrames;
+                animationTime = elapsed;
+                loop = false;
+                break;
+            case State.Hurt:
+                frames = hurtFrames;
+                animationTime = elapsed;
+                loop = false;
+                break;
+            default:
+                frames = moving ? runFrames : idleFrames;
+                animationTime = Time.time + phase;
+                loop = true;
+                break;
         }
         ShowFrame(frames, animationTime, loop);
         if (visual != null)
         {
+            bool hit = Time.time < hitUntil && state != State.Roll;
             visual.color = hit ? new Color(1f, 0.55f, 0.55f) : Color.white;
         }
     }
@@ -420,12 +499,40 @@ public class SwarmGuardian : MonoBehaviour
 
     private void OnDamaged()
     {
-        hitUntil = Time.time + 0.2f;
+        if (health.IsDead || state == State.Roll)
+        {
+            return;
+        }
+        HiveFeedback.Hit(hitbox.bounds.center, false);
+        hitUntil = Time.time + 0.16f;
+        if (state == State.Hurt || stateActionDone || Time.time < nextStaggerTime || staggerDuration <= 0f)
+        {
+            return;
+        }
+
+        // An interrupted windup can retry without spending the full skill cooldown.
+        float retryTime = Time.time + InterruptedCastRetryDelay;
+        if (state == State.Honey)
+        {
+            nextHoneyTime = Mathf.Min(nextHoneyTime, retryTime);
+        }
+        else if (state == State.Summon)
+        {
+            nextSummonTime = Mathf.Min(nextSummonTime, retryTime);
+        }
+        state = State.Hurt;
+        HideCastCue();
+        stateStartedAt = Time.time;
+        nextStaggerTime = Time.time + staggerCooldown;
+        moving = false;
+        body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
     }
 
     private void OnDied()
     {
         state = State.Dead;
+        HideCastCue();
+        HiveFeedback.Hit(hitbox.bounds.center, false, true);
         hitbox.enabled = false;
         body.simulated = false;
         StopAllCoroutines();

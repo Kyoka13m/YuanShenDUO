@@ -14,12 +14,14 @@ public class BeeSpawner : MonoBehaviour
     [Min(0.5f)] public float minSpawnDistance = 4f;
     [Min(0.5f)] public float maxSpawnDistance = 7f;
     public Vector2 spawnHeightRange = new Vector2(0.4f, 2f);
+    [SerializeField] private Rect spawnArea;
 
     [Header("Swarm Guardian boss")]
     public SwarmGuardian guardianPrefab;
-    [Min(1)] public int killsToAwaken = 20;
-    [Min(0f)] public float guardianDelay = 10f;
+    [Min(1)] public int killsToAwaken = 5;
+    [Min(0f)] public float guardianDelay = 2.5f;
     [Min(1f)] public float guardianSpawnDistance = 5f;
+    [SerializeField] private HealthBar guardianHealthBar;
 
     private readonly List<BeeEnemy> spawnedBees = new List<BeeEnemy>();
     private Health playerHealth;
@@ -27,6 +29,11 @@ public class BeeSpawner : MonoBehaviour
     private int spawnSequence;
     private int beeKillCount;
     private bool guardianAwakened;
+
+    public int BeeKillCount => beeKillCount;
+    public event System.Action<int> BeeKillCountChanged;
+    public event System.Action GuardianAwakening;
+    public event System.Action<SwarmGuardian> GuardianSpawned;
 
     public int AliveCount
     {
@@ -56,7 +63,7 @@ public class BeeSpawner : MonoBehaviour
         {
             SpawnBee();
         }
-        while (playerHealth != null && !playerHealth.IsDead)
+        while (!guardianAwakened && playerHealth != null && !playerHealth.IsDead)
         {
             yield return new WaitForSeconds(Mathf.Max(0.1f, spawnInterval));
             SpawnBee();
@@ -65,7 +72,7 @@ public class BeeSpawner : MonoBehaviour
 
     public BeeEnemy SpawnBee()
     {
-        if (beePrefab == null || player == null || AliveCount >= maxAlive)
+        if (guardianAwakened || beePrefab == null || player == null || AliveCount >= maxAlive)
         {
             return null;
         }
@@ -85,6 +92,15 @@ public class BeeSpawner : MonoBehaviour
         float distance = Random.Range(minSpawnDistance, Mathf.Max(minSpawnDistance, maxSpawnDistance));
         float height = Random.Range(spawnHeightRange.x, Mathf.Max(spawnHeightRange.x, spawnHeightRange.y));
         Vector3 position = new Vector3(center.x + side * distance, center.y + height, 0f);
+        if (spawnArea.width > 0f && spawnArea.height > 0f)
+        {
+            if (position.x < spawnArea.xMin || position.x > spawnArea.xMax)
+            {
+                position.x = center.x - side * distance;
+            }
+            position.x = Mathf.Clamp(position.x, spawnArea.xMin, spawnArea.xMax);
+            position.y = Mathf.Clamp(position.y, spawnArea.yMin, spawnArea.yMax);
+        }
         BeeEnemy bee = Instantiate(beePrefab, position, Quaternion.identity, transform);
         bee.name = "Small Bee";
         bee.SetTarget(player);
@@ -96,12 +112,14 @@ public class BeeSpawner : MonoBehaviour
     private void OnBeeKilled()
     {
         beeKillCount++;
+        BeeKillCountChanged?.Invoke(beeKillCount);
         if (guardianAwakened || guardianPrefab == null || beeKillCount < killsToAwaken)
         {
             return;
         }
         guardianAwakened = true;
-        BossAnnouncement.Show("你惹怒了蜂群守护者");
+        GuardianAwakening?.Invoke();
+        BossAnnouncement.Show("你惹怒了蜂群守护者", guardianDelay);
         StartCoroutine(AwakenGuardian());
     }
 
@@ -119,6 +137,13 @@ public class BeeSpawner : MonoBehaviour
         SwarmGuardian guardian = Instantiate(guardianPrefab, position, Quaternion.identity);
         guardian.name = "Swarm Guardian";
         guardian.SetTarget(player);
+        guardian.SetBeeSpawnArea(spawnArea);
+        if (guardianHealthBar != null)
+        {
+            guardianHealthBar.Bind(guardian.Health);
+            guardianHealthBar.gameObject.SetActive(true);
+        }
+        GuardianSpawned?.Invoke(guardian);
     }
 
     private void OnDrawGizmosSelected()

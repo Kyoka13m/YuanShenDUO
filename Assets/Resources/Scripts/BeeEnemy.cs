@@ -22,6 +22,10 @@ public class BeeEnemy : MonoBehaviour
     [Min(0.1f)] public float attackDuration = 0.4f;
     [Min(1f)] public float despawnDistance = 28f;
 
+    [Header("Hit reaction (seconds)")]
+    [SerializeField, Min(0f)] private float staggerDuration = 0.16f;
+    [SerializeField, Min(0f)] private float staggerCooldown = 0.45f;
+
     private Rigidbody2D body;
     private Health health;
     private CircleCollider2D hitbox;
@@ -31,6 +35,8 @@ public class BeeEnemy : MonoBehaviour
     private float nextAttackTime;
     private float attackStartedAt = float.NegativeInfinity;
     private float hitUntil;
+    private float staggerUntil;
+    private float nextStaggerTime;
     private float phase;
     private bool attacking;
     private bool attackHasHit;
@@ -101,14 +107,14 @@ public class BeeEnemy : MonoBehaviour
             }
         }
 
-        bool hit = Time.time < hitUntil;
-        Sprite[] frames = hit ? hitFrames : (attacking ? attackFrames : flyFrames);
-        float animationTime = hit ? Time.time - (hitUntil - 0.2f)
+        bool staggered = Time.time < staggerUntil;
+        Sprite[] frames = staggered ? hitFrames : (attacking ? attackFrames : flyFrames);
+        float animationTime = staggered ? Time.time - (staggerUntil - staggerDuration)
             : (attacking ? Time.time - attackStartedAt : Time.time + phase);
-        ShowFrame(frames, animationTime, !hit && !attacking);
+        ShowFrame(frames, animationTime, !staggered && !attacking);
         if (visual != null)
         {
-            visual.color = hit ? new Color(1f, 0.55f, 0.55f) : Color.white;
+            visual.color = Time.time < hitUntil ? new Color(1f, 0.55f, 0.55f) : Color.white;
         }
     }
 
@@ -127,12 +133,12 @@ public class BeeEnemy : MonoBehaviour
             Destroy(gameObject);
             return;
         }
-        if (distance > detectionRange || Time.time < hitUntil)
+        if (distance > detectionRange || Time.time < staggerUntil)
         {
             return;
         }
 
-        // The source art faces left; flip only the renderer so the health bar stays level.
+        // The source art faces left.
         if (visual != null && Mathf.Abs(delta.x) > 0.03f)
         {
             visual.flipX = delta.x > 0f;
@@ -178,12 +184,24 @@ public class BeeEnemy : MonoBehaviour
 
     private void OnDamaged()
     {
-        hitUntil = Time.time + 0.2f;
+        if (!health.IsDead)
+        {
+            HiveFeedback.Hit(hitbox.bounds.center, false);
+        }
+        hitUntil = Time.time + 0.16f;
+        if (health.IsDead || staggerDuration <= 0f || Time.time < nextStaggerTime || Time.time < staggerUntil)
+        {
+            return;
+        }
+        staggerUntil = Time.time + staggerDuration;
+        nextStaggerTime = Time.time + staggerCooldown;
         attacking = false;
+        body.linearVelocity = Vector2.zero;
     }
 
     private void OnDied()
     {
+        HiveFeedback.Hit(hitbox.bounds.center, false, true);
         hitbox.enabled = false;
         body.simulated = false;
         StopAllCoroutines();

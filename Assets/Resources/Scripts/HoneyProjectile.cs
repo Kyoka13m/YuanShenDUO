@@ -22,9 +22,10 @@ public class HoneyProjectile : MonoBehaviour
         renderer.sprite = Resources.Load<Sprite>("Sprites/Mob/SwarmGuardian/Honey/HoneyBlob");
         renderer.sortingOrder = 4;
 
-        var trigger = go.AddComponent<CircleCollider2D>();
-        trigger.radius = 0.14f;
-        trigger.isTrigger = true;
+        var collider = go.AddComponent<CircleCollider2D>();
+        collider.radius = 0.14f;
+        collider.excludeLayers = ~groundLayer.value;
+        collider.callbackLayers = groundLayer;
 
         var body = go.AddComponent<Rigidbody2D>();
         body.gravityScale = 1.2f;
@@ -48,34 +49,35 @@ public class HoneyProjectile : MonoBehaviour
         }
         if (Time.time >= expireTime || transform.position.y < -25f)
         {
-            Land();
+            RaycastHit2D hit = Physics2D.Raycast((Vector2)transform.position + Vector2.up * 0.1f,
+                Vector2.down, 30f, groundLayer);
+            Land(hit.collider, hit.point);
         }
     }
 
-    private void OnTriggerEnter2D(Collider2D other)
+    private void OnCollisionEnter2D(Collision2D collision)
     {
-        if (landed)
+        ContactPoint2D contact = collision.GetContact(0);
+        if (contact.normal.y > 0.5f)
         {
-            return;
-        }
-        if (((1 << other.gameObject.layer) & groundLayer.value) != 0)
-        {
-            Land();
+            Land(collision.collider, contact.point);
         }
     }
 
-    private void Land()
+    private void Land(Collider2D surface, Vector2 point)
     {
         if (landed)
         {
             return;
         }
         landed = true;
-        RaycastHit2D hit = Physics2D.Raycast((Vector2)transform.position + Vector2.up * 0.1f,
-            Vector2.down, 30f, groundLayer);
-        if (hit.collider != null)
+        if (surface != null)
         {
-            HoneyPool.Create(hit.point, poolWidth, poolLifetime);
+            Bounds bounds = surface.bounds;
+            float width = Mathf.Min(poolWidth, bounds.size.x);
+            point.x = Mathf.Clamp(point.x, bounds.min.x + width * 0.5f, bounds.max.x - width * 0.5f);
+            HoneyPool.Create(point, width, poolLifetime);
+            HiveFeedback.Play(HiveFeedback.Sound.Honey);
         }
         Destroy(gameObject);
     }

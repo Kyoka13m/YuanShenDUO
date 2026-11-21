@@ -16,7 +16,11 @@ public class BossAnnouncement : MonoBehaviour
         var go = new GameObject("BossAnnouncement");
         var canvas = go.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 999;
+        canvas.sortingOrder = 150;
+        var scaler = go.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1280f, 720f);
+        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
         var canvasGroup = go.AddComponent<CanvasGroup>();
 
         var textGo = new GameObject("Text");
@@ -40,7 +44,7 @@ public class BossAnnouncement : MonoBehaviour
         rect.anchorMin = new Vector2(0.5f, 0.72f);
         rect.anchorMax = new Vector2(0.5f, 0.72f);
         rect.anchoredPosition = Vector2.zero;
-        rect.sizeDelta = new Vector2(1400f, 120f);
+        rect.sizeDelta = new Vector2(1120f, 112f);
 
         var announcement = go.AddComponent<BossAnnouncement>();
         announcement.group = canvasGroup;
