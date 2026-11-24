@@ -3,7 +3,7 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class HiveFeedback : MonoBehaviour
 {
-    public enum Sound { Menu, Swing, Jump, PlayerHit, EnemyHit, Honey, Awaken, Victory, Defeat, Dash }
+    public enum Sound { Menu, Swing, Jump, PlayerHit, EnemyHit, Honey, Awaken, Victory, Defeat, Dash, Supply }
 
     [SerializeField] private AudioSource music;
     [SerializeField] private AudioSource effects;
@@ -13,6 +13,7 @@ public sealed class HiveFeedback : MonoBehaviour
     [SerializeField] private AudioClip swing;
     [SerializeField] private AudioClip jump;
     [SerializeField] private AudioClip dash;
+    [SerializeField] private AudioClip supply;
     [SerializeField] private AudioClip playerHit;
     [SerializeField] private AudioClip enemyHit;
     [SerializeField] private AudioClip honey;
@@ -116,6 +117,7 @@ public sealed class HiveFeedback : MonoBehaviour
             Sound.Swing => active.swing,
             Sound.Jump => active.jump,
             Sound.Dash => active.dash,
+            Sound.Supply => active.supply,
             Sound.PlayerHit => active.playerHit,
             Sound.EnemyHit => active.enemyHit,
             Sound.Honey => active.honey,
@@ -132,6 +134,13 @@ public sealed class HiveFeedback : MonoBehaviour
         if (active == null) return;
         Play(player ? Sound.PlayerHit : Sound.EnemyHit);
         active.EmitSparks(position, player, finishing ? 9 : 5);
+    }
+
+    public static void CollectSupply(Vector2 position)
+    {
+        if (active == null) return;
+        Play(Sound.Supply);
+        active.EmitSparks(position, false, 8);
     }
 
     public static void Echo(SpriteRenderer source)

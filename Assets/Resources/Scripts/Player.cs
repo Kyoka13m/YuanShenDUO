@@ -12,6 +12,7 @@ public class Player : MonoBehaviour
     private static readonly int JumpAllParameter = Animator.StringToHash("JumpAll");
     private static readonly int AttackParameter = Animator.StringToHash("Attack");
     private static readonly int AttackStepParameter = Animator.StringToHash("AttackStep");
+    private static readonly int AttackSpeedParameter = Animator.StringToHash("AttackSpeed");
     private static readonly int DieParameter = Animator.StringToHash("Die");
 
     private Rigidbody2D rb;
@@ -46,6 +47,12 @@ public class Player : MonoBehaviour
     [Header("Honey debuff")]
     [Range(0.1f, 1f)] public float honeySlowFactor = 0.45f;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    [Header("战斗测试")]
+    [SerializeField, Tooltip("保留当前生命值，运行时可按 F8 切换。")]
+    private bool lockHealthForTesting;
+#endif
+
     private int honeyZones;
     public bool InHoney => honeyZones > 0;
 
@@ -69,6 +76,9 @@ public class Player : MonoBehaviour
     private Coroutine hitFlash;
     public bool IsDead => isDead;
     public bool IsAttacking => isAttacking;
+    public int Level { get; private set; } = 1;
+    public int BaseMaxHealth { get; private set; }
+    private float attackRate = 1f;
     public bool AirActionAvailable { get; private set; } = true;
     public event System.Action<bool> AirActionChanged;
 
@@ -115,14 +125,27 @@ public class Player : MonoBehaviour
         sr = GetComponentInChildren<SpriteRenderer>();
         anim = GetComponent<Animator>();
         health = GetComponent<Health>();
+        BaseMaxHealth = health.MaxHealth;
+        ApplyLevel(HiveProgressStore.Current.Level);
         bodyCollider = GetComponent<Collider2D>();
         spriteColor = sr != null ? sr.color : Color.white;
         groundContacts.SetLayerMask(groundLayer);
         groundContacts.SetNormalAngle(45f, 135f);
     }
 
+    public void ApplyLevel(int level)
+    {
+        Level = level;
+        attackRate = HiveGrowth.AttackSpeedPercent(level) / 100f;
+        anim.SetFloat(AttackSpeedParameter, attackRate);
+        health.SetMaximum(BaseMaxHealth + HiveGrowth.BonusHealth(level));
+    }
+
     private void OnEnable()
     {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        health.IsDamageLockedForTesting = () => lockHealthForTesting;
+#endif
         health.Died += HandleDeath;
         health.Damaged += OnDamaged;
     }
@@ -134,6 +157,9 @@ public class Player : MonoBehaviour
         dashRequest = 0;
         dashStepsRemaining = 0;
         fastFallQueued = false;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        health.IsDamageLockedForTesting = null;
+#endif
         health.Died -= HandleDeath;
         health.Damaged -= OnDamaged;
         FinishAttack();
@@ -147,6 +173,13 @@ public class Player : MonoBehaviour
 
     private void Update()
     {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        if (Input.GetKeyDown(KeyCode.F8))
+        {
+            lockHealthForTesting = !lockHealthForTesting;
+            Debug.Log(lockHealthForTesting ? "玩家测试锁血已开启。" : "玩家测试锁血已关闭。", this);
+        }
+#endif
         if (isDead || !CanReadInput)
         {
             return;
@@ -215,7 +248,7 @@ public class Player : MonoBehaviour
     private void QueueMovement(bool jumpPressed, bool dashPressed, bool downPressed)
     {
         if (jumpPressed) jumpPreinput = 0.15f;
-        if (dashPressed)
+        if (dashPressed && Level >= HiveGrowth.GroundDashLevel)
         {
             dashRequest = horizontalInput != 0f ? (int)Mathf.Sign(horizontalInput) : (sr != null && sr.flipX ? -1 : 1);
         }
@@ -223,7 +256,7 @@ public class Player : MonoBehaviour
         {
             // Remember which action the press meant, even if the next step lands.
             if (HasSupport()) dropRequested = true;
-            else fastFallQueued = true;
+            else if (Level >= HiveGrowth.FastFallLevel) fastFallQueued = true;
         }
     }
 
@@ -270,7 +303,7 @@ public class Player : MonoBehaviour
         if (jumpPreinput > 0f && !InHoney)
         {
             if (!jumpConsumed && groundLeaveTimer > 0f) Jump(false);
-            else if (!isGrounded && AirActionAvailable && !AboutToLand()) Jump(true);
+            else if (!isGrounded && Level >= HiveGrowth.DoubleJumpLevel && AirActionAvailable && !AboutToLand()) Jump(true);
         }
         jumpPreinput -= Time.fixedDeltaTime;
 
@@ -342,12 +375,12 @@ public class Player : MonoBehaviour
         if (InHoney || dashStepsRemaining > 0) return;
         if (isGrounded)
         {
-            if (Time.fixedTime < nextGroundDash) return;
+            if (Level < HiveGrowth.GroundDashLevel || Time.fixedTime < nextGroundDash) return;
             nextGroundDash = Time.fixedTime + groundDashCooldown;
         }
         else
         {
-            if (!AirActionAvailable) return;
+            if (Level < HiveGrowth.AirDashLevel || !AirActionAvailable) return;
             SetAirAction(false);
             groundLeaveTimer = -1f;
         }
@@ -437,7 +470,7 @@ public class Player : MonoBehaviour
 
     private IEnumerator DealAttackDamage(float direction)
     {
-        yield return new WaitForSeconds(attackDelay);
+        yield return new WaitForSeconds(attackDelay / attackRate);
         if (isDead || !isAttacking)
         {
             attackRoutine = null;

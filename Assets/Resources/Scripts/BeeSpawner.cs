@@ -31,6 +31,7 @@ public class BeeSpawner : MonoBehaviour
     private bool guardianAwakened;
 
     public int BeeKillCount => beeKillCount;
+    public GuardianOpening Opening { get; private set; }
     public event System.Action<int> BeeKillCountChanged;
     public event System.Action GuardianAwakening;
     public event System.Action<SwarmGuardian> GuardianSpawned;
@@ -42,6 +43,12 @@ public class BeeSpawner : MonoBehaviour
             spawnedBees.RemoveAll(bee => bee == null || !bee.IsAlive);
             return spawnedBees.Count;
         }
+    }
+
+    private void Awake()
+    {
+        int wins = HiveProgressStore.Current.GuardianKills;
+        if (wins > 0) Opening = wins % 2 == 1 ? GuardianOpening.Honey : GuardianOpening.Summon;
     }
 
     private IEnumerator Start()
@@ -119,7 +126,13 @@ public class BeeSpawner : MonoBehaviour
         }
         guardianAwakened = true;
         GuardianAwakening?.Invoke();
-        BossAnnouncement.Show("你惹怒了蜂群守护者", guardianDelay);
+        string warning = Opening switch
+        {
+            GuardianOpening.Honey => "守护者将投蜜 · 留意落点",
+            GuardianOpening.Summon => "守护者将召蜂 · 可出刀打断",
+            _ => "你惹怒了蜂群守护者"
+        };
+        BossAnnouncement.Show(warning, guardianDelay);
         StartCoroutine(AwakenGuardian());
     }
 
@@ -138,6 +151,7 @@ public class BeeSpawner : MonoBehaviour
         guardian.name = "Swarm Guardian";
         guardian.SetTarget(player);
         guardian.SetBeeSpawnArea(spawnArea);
+        guardian.StartOpening(Opening);
         if (guardianHealthBar != null)
         {
             guardianHealthBar.Bind(guardian.Health);

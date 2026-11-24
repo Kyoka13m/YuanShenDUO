@@ -9,9 +9,8 @@ using UnityEngine.UI;
 public class BossAnnouncement : MonoBehaviour
 {
     private CanvasGroup group;
-    private float holdSeconds;
 
-    public static void Show(string message, float holdSeconds = 2.5f)
+    public static void Show(string message, float duration = 3.3f)
     {
         var go = new GameObject("BossAnnouncement");
         var canvas = go.AddComponent<Canvas>();
@@ -48,27 +47,21 @@ public class BossAnnouncement : MonoBehaviour
 
         var announcement = go.AddComponent<BossAnnouncement>();
         announcement.group = canvasGroup;
-        announcement.holdSeconds = holdSeconds;
-        announcement.StartCoroutine(announcement.Play());
+        announcement.StartCoroutine(announcement.Play(duration));
     }
 
-    private IEnumerator Play()
+    private IEnumerator Play(float duration)
     {
-        group.alpha = 0f;
         const float fadeIn = 0.3f;
-        for (float elapsed = 0f; elapsed < fadeIn; elapsed += Time.deltaTime)
-        {
-            group.alpha = elapsed / fadeIn;
-            yield return null;
-        }
-        group.alpha = 1f;
-        yield return new WaitForSeconds(holdSeconds);
         const float fadeOut = 0.5f;
-        for (float elapsed = 0f; elapsed < fadeOut; elapsed += Time.deltaTime)
+        float start = Time.time;
+        float end = start + duration;
+        while (Time.time < end)
         {
-            group.alpha = 1f - elapsed / fadeOut;
+            group.alpha = Mathf.Clamp01(Mathf.Min((Time.time - start) / fadeIn, (end - Time.time) / fadeOut));
             yield return null;
         }
+        group.alpha = 0f;
         Destroy(gameObject);
     }
 }

@@ -17,6 +17,10 @@ public class Health : MonoBehaviour
     public event Action Damaged;
     public event Action Died;
 
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    internal Func<bool> IsDamageLockedForTesting { private get; set; }
+#endif
+
     private void Awake()
     {
         currentHealth = MaxHealth;
@@ -40,8 +44,17 @@ public class Health : MonoBehaviour
             return false;
         }
 
-        currentHealth = Mathf.Max(0, currentHealth - amount);
         nextDamageTime = Time.time + invulnerabilityDuration;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        if (IsDamageLockedForTesting?.Invoke() == true)
+        {
+            // Keep hit feedback and no-hit tracking active during testing.
+            Damaged?.Invoke();
+            return true;
+        }
+#endif
+
+        currentHealth = Mathf.Max(0, currentHealth - amount);
         Changed?.Invoke(currentHealth, MaxHealth);
         Damaged?.Invoke();
         if (IsDead)
@@ -59,6 +72,15 @@ public class Health : MonoBehaviour
         }
         currentHealth = Mathf.Min(MaxHealth, currentHealth + amount);
         Changed?.Invoke(currentHealth, MaxHealth);
+    }
+
+    public void SetMaximum(int maximum)
+    {
+        int previous = MaxHealth;
+        maxHealth = Mathf.Max(1, maximum);
+        if (previous == maxHealth) return;
+        if (!IsDead) currentHealth = Mathf.Clamp(currentHealth + maxHealth - previous, 1, maxHealth);
+        Changed?.Invoke(currentHealth, maxHealth);
     }
 
     public void Kill()

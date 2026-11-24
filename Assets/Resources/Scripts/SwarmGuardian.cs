@@ -1,6 +1,8 @@
 using System.Collections;
 using UnityEngine;
 
+public enum GuardianOpening { Standard, Honey, Summon }
+
 // Humanoid boss awakened after the player kills enough bees.
 // Skills: melee slash, roll dodge (invulnerable while rolling),
 // honey shot (leaves a slowing, jump-blocking pool) and bee summon.
@@ -94,6 +96,7 @@ public class SwarmGuardian : MonoBehaviour
     public Health Health => health;
     public bool IsAlive => health != null && !health.IsDead;
     public bool IsRolling => state == State.Roll;
+    public event System.Action SummonInterrupted;
 
     private void Awake()
     {
@@ -135,8 +138,16 @@ public class SwarmGuardian : MonoBehaviour
         {
             SetTarget(FindFirstObjectByType<Player>());
         }
-        nextHoneyTime = Time.time + 3f;
-        nextSummonTime = Time.time + 6f;
+        if (nextHoneyTime == 0f) nextHoneyTime = Time.time + 3f;
+        if (nextSummonTime == 0f) nextSummonTime = Time.time + 6f;
+    }
+
+    public void StartOpening(GuardianOpening opening)
+    {
+        if (opening == GuardianOpening.Standard || target == null) return;
+        facing = target.transform.position.x >= body.position.x ? 1 : -1;
+        if (opening == GuardianOpening.Honey) BeginCast(State.Honey);
+        else if (beePrefab != null) BeginCast(State.Summon);
     }
 
     public void SetTarget(Player player)
@@ -272,21 +283,13 @@ public class SwarmGuardian : MonoBehaviour
         }
         if (Time.time >= nextSummonTime && beePrefab != null)
         {
-            state = State.Summon;
-            stateStartedAt = Time.time;
-            stateActionDone = false;
-            nextSummonTime = Time.time + summonCooldown;
-            body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
+            BeginCast(State.Summon);
             return;
         }
         if (Time.time >= nextHoneyTime && distance >= honeyMinRange && distance <= honeyMaxRange
             && Mathf.Abs(delta.y) < 2.5f)
         {
-            state = State.Honey;
-            stateStartedAt = Time.time;
-            stateActionDone = false;
-            nextHoneyTime = Time.time + honeyCooldown;
-            body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
+            BeginCast(State.Honey);
             return;
         }
 
@@ -329,6 +332,16 @@ public class SwarmGuardian : MonoBehaviour
         state = State.Chase;
         stateStartedAt = Time.time;
         stateActionDone = false;
+    }
+
+    private void BeginCast(State cast)
+    {
+        state = cast;
+        stateStartedAt = Time.time;
+        stateActionDone = false;
+        if (cast == State.Honey) nextHoneyTime = Time.time + honeyCooldown;
+        else nextSummonTime = Time.time + summonCooldown;
+        body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
     }
 
     private void ShootHoney()
@@ -512,11 +525,12 @@ public class SwarmGuardian : MonoBehaviour
 
         // An interrupted windup can retry without spending the full skill cooldown.
         float retryTime = Time.time + InterruptedCastRetryDelay;
+        bool interruptedSummon = state == State.Summon;
         if (state == State.Honey)
         {
             nextHoneyTime = Mathf.Min(nextHoneyTime, retryTime);
         }
-        else if (state == State.Summon)
+        else if (interruptedSummon)
         {
             nextSummonTime = Mathf.Min(nextSummonTime, retryTime);
         }
@@ -526,6 +540,7 @@ public class SwarmGuardian : MonoBehaviour
         nextStaggerTime = Time.time + staggerCooldown;
         moving = false;
         body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
+        if (interruptedSummon) SummonInterrupted?.Invoke();
     }
 
     private void OnDied()
@@ -536,7 +551,7 @@ public class SwarmGuardian : MonoBehaviour
         hitbox.enabled = false;
         body.simulated = false;
         StopAllCoroutines();
-        BossAnnouncement.Show("蜂群守护者已被击败！", 3f);
+        BossAnnouncement.Show("蜂群守护者已被击败！", 3.8f);
         StartCoroutine(DeathEffect());
     }
 
