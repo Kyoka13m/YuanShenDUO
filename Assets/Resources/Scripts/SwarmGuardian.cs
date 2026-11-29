@@ -268,6 +268,7 @@ public class SwarmGuardian : MonoBehaviour
             stateActionDone = false;
             nextMeleeTime = Time.time + meleeCooldown;
             body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
+            PlayerBehaviorTracker.ReportEnemyTelegraph("boss_melee", body.position);
             return;
         }
         if (Time.time >= nextSummonTime && beePrefab != null)
@@ -277,6 +278,7 @@ public class SwarmGuardian : MonoBehaviour
             stateActionDone = false;
             nextSummonTime = Time.time + summonCooldown;
             body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
+            PlayerBehaviorTracker.ReportEnemyTelegraph("boss_summon", body.position);
             return;
         }
         if (Time.time >= nextHoneyTime && distance >= honeyMinRange && distance <= honeyMaxRange
@@ -287,6 +289,7 @@ public class SwarmGuardian : MonoBehaviour
             stateActionDone = false;
             nextHoneyTime = Time.time + honeyCooldown;
             body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
+            PlayerBehaviorTracker.ReportEnemyTelegraph("boss_honey", body.position);
             return;
         }
 

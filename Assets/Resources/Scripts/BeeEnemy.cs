@@ -154,6 +154,7 @@ public class BeeEnemy : MonoBehaviour
             attackHasHit = false;
             attackStartedAt = Time.time;
             nextAttackTime = Time.time + attackCooldown;
+            PlayerBehaviorTracker.ReportEnemyTelegraph("bee_attack", body.position);
             return;
         }
 
