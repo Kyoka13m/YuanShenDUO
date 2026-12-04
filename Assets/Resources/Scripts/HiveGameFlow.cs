@@ -33,6 +33,11 @@ public sealed class HiveGameFlow : MonoBehaviour
 
     private static HiveGameFlow active;
     private static string restartScene;
+
+    // 对局生命周期挂钩（PlayerBehaviorTracker 订阅）。
+    public event System.Action RoundStarted;
+    public event System.Action<bool> RoundFinished;
+    public bool IsPlaying => screen == Screen.Playing;
     private Health playerHealth;
     private SwarmGuardian guardian;
     private Screen screen;
@@ -64,6 +69,7 @@ public sealed class HiveGameFlow : MonoBehaviour
         bool replay = restartScene == gameObject.scene.path;
         restartScene = null;
         Show(replay ? Screen.Playing : Screen.Title);
+        if (replay) RoundStarted?.Invoke();
     }
 
     private void OnEnable()
@@ -142,6 +148,7 @@ public sealed class HiveGameFlow : MonoBehaviour
         HiveFeedback.Play(HiveFeedback.Sound.Menu);
         Show(Screen.Playing);
         Focus(null);
+        RoundStarted?.Invoke();
     }
 
     public void Resume()
@@ -308,6 +315,7 @@ public sealed class HiveGameFlow : MonoBehaviour
     private void Finish(bool victory)
     {
         if (screen != Screen.Playing) return;
+        RoundFinished?.Invoke(victory);
         Show(Screen.Finishing);
         waxSupply.gameObject.SetActive(false);
         resultsAt = Time.unscaledTime + (victory ? 0.95f : 0.8f);

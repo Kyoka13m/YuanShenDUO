@@ -82,6 +82,12 @@ public class Player : MonoBehaviour
     public bool AirActionAvailable { get; private set; } = true;
     public event System.Action<bool> AirActionChanged;
 
+    // 行为采集挂钩（PlayerBehaviorTracker 订阅，不影响战斗逻辑）。
+    public event System.Action AttackPerformed;
+    public event System.Action<bool> DashPerformed;
+    public event System.Action<bool> JumpPerformed;
+    public bool IsGrounded => isGrounded;
+
     private float horizontalInput;
     private int lastPressedHorizontalDirection;
     private bool isGrounded;
@@ -368,6 +374,7 @@ public class Player : MonoBehaviour
         anim.SetBool(OnGroundParameter, false);
         if (!aerial || !isAttacking) anim.SetTrigger(fromGround ? JumpStartParameter : JumpAllParameter);
         HiveFeedback.Play(HiveFeedback.Sound.Jump);
+        JumpPerformed?.Invoke(aerial);
     }
 
     private void TryDash(int direction)
@@ -391,6 +398,7 @@ public class Player : MonoBehaviour
         fastFallQueued = false;
         if (sr != null) sr.flipX = direction < 0;
         HiveFeedback.Play(HiveFeedback.Sound.Dash);
+        DashPerformed?.Invoke(airDash);
     }
 
     private void SetAirAction(bool available)
@@ -454,6 +462,7 @@ public class Player : MonoBehaviour
         float direction = sr != null && sr.flipX ? -1f : 1f;
         HiveFeedback.Play(HiveFeedback.Sound.Swing);
         attackRoutine = StartCoroutine(DealAttackDamage(direction));
+        AttackPerformed?.Invoke();
     }
 
     // Called by PlayerAttackState when an attack finishes or is interrupted.

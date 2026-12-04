@@ -1,0 +1,479 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+// 行为数据采集层（创新实践 · 第 1 周）。
+// 自动挂载：播放模式启动时自举，跨场景常驻，场景重载后重新绑定 Player / HiveGameFlow。
+// 采集内容：攻击/冲刺/跳跃时序、受击与死亡位置、敌人抬手预兆与玩家闪避反应、
+// 位置轨迹与敌人距离采样（进攻指数、蜜池时间、站位偏好的原始数据）。
+// 持久化：每局一份 session_*.json（事件 + 采样 + 摘要），并追加到 index.json 供跨局画像使用。
+// 调试面板：按 F3 开关。
+[DefaultExecutionOrder(-40)]
+public sealed class PlayerBehaviorTracker : MonoBehaviour
+{
+    private const float SampleInterval = 0.25f;
+    private const float ReactionWindow = 0.5f;
+    private const float AggressionDistance = 2.2f;
+
+    [Serializable]
+    public class BehaviorEvent
+    {
+        public float t;
+        public string type;
+        public float x;
+        public float y;
+        public string detail;
+        public float value;
+    }
+
+    [Serializable]
+    public class PositionSample
+    {
+        public float t;
+        public float x;
+        public float y;
+        public float enemyDist;
+        public bool grounded;
+        public bool inHoney;
+    }
+
+    [Serializable]
+    public class SessionSummary
+    {
+        public string sessionId;
+        public string startedAt;
+        public float duration;
+        public string outcome;
+        public int attacks;
+        public int dashes;
+        public int airDashes;
+        public int jumps;
+        public int airJumps;
+        public int hitsTaken;
+        public int damageTaken;
+        public int deaths;
+        public int telegraphs;
+        public int dodgeReactions;
+        public float meanReactionLatency;
+        public float meanAttackInterval;
+        public float attackIntervalStd;
+        public float aggressionRatio;
+        public float honeyTimeRatio;
+        public float meanEnemyDistance;
+        public float minX;
+        public float maxX;
+        public float meanX;
+        public int samples;
+    }
+
+    [Serializable]
+    public class SessionLog
+    {
+        public int schemaVersion = 1;
+        public SessionSummary summary;
+        public List<BehaviorEvent> events;
+        public List<PositionSample> samples;
+    }
+
+    [Serializable]
+    public class SessionIndex
+    {
+        public List<SessionSummary> sessions = new List<SessionSummary>();
+    }
+
+    private static PlayerBehaviorTracker instance;
+
+    private Player player;
+    private Health playerHealth;
+    private HiveGameFlow flow;
+
+    private bool recording;
+    private float sessionStart;
+    private string sessionId;
+    private string startedAt;
+    private float sampleTimer;
+    private float lastAttackTime = float.NegativeInfinity;
+    private int lastKnownHealth;
+    private bool wasInHoney;
+
+    private float pendingTelegraphAt = float.NegativeInfinity;
+    private string pendingTelegraphKind;
+    private bool pendingTelegraphConsumed;
+
+    private readonly List<BehaviorEvent> events = new List<BehaviorEvent>();
+    private readonly List<PositionSample> samples = new List<PositionSample>();
+    private readonly List<float> attackIntervals = new List<float>();
+    private readonly List<float> reactionLatencies = new List<float>();
+
+    private int attacks, dashes, airDashes, jumps, airJumps;
+    private int hitsTaken, damageTaken, telegraphs, dodgeReactions;
+    private int aggressionSamples, honeySamples, distanceSamples;
+    private float distanceSum, xSum, minX, maxX;
+
+    private bool showPanel;
+    private string lastSavePath = "(尚未保存)";
+    private GUIStyle labelStyle;
+    private GUIStyle titleStyle;
+
+    public static string LogDirectory => Path.Combine(Application.persistentDataPath, "BehaviorLogs");
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetStatics()
+    {
+        instance = null;
+    }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void Bootstrap()
+    {
+        if (instance != null) return;
+        var go = new GameObject("PlayerBehaviorTracker");
+        go.AddComponent<PlayerBehaviorTracker>();
+    }
+
+    // 敌人抬手预兆入口：BeeEnemy / SwarmGuardian 在开始攻击前摇时调用。
+    public static void ReportEnemyTelegraph(string kind, Vector2 position)
+    {
+        if (instance == null || !instance.recording) return;
+        instance.OnTelegraph(kind, position);
+    }
+
+    private void Awake()
+    {
+        instance = this;
+        DontDestroyOnLoad(gameObject);
+        SceneManager.sceneLoaded += OnSceneLoaded;
+        Rebind();
+    }
+
+    private void OnDestroy()
+    {
+        SceneManager.sceneLoaded -= OnSceneLoaded;
+        Unbind();
+        if (recording) SaveSession("abandoned");
+        if (instance == this) instance = null;
+    }
+
+    private void OnApplicationQuit()
+    {
+        if (recording) SaveSession("abandoned");
+    }
+
+    private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+    {
+        Rebind();
+    }
+
+    private void Unbind()
+    {
+        if (player != null)
+        {
+            player.AttackPerformed -= OnAttack;
+            player.DashPerformed -= OnDash;
+            player.JumpPerformed -= OnJump;
+        }
+        if (playerHealth != null) playerHealth.Damaged -= OnPlayerDamaged;
+        if (flow != null)
+        {
+            flow.RoundStarted -= OnRoundStarted;
+            flow.RoundFinished -= OnRoundFinished;
+        }
+        player = null;
+        playerHealth = null;
+        flow = null;
+    }
+
+    private void Rebind()
+    {
+        Unbind();
+        player = FindFirstObjectByType<Player>();
+        flow = FindFirstObjectByType<HiveGameFlow>();
+        if (player != null)
+        {
+            playerHealth = player.GetComponent<Health>();
+            player.AttackPerformed += OnAttack;
+            player.DashPerformed += OnDash;
+            player.JumpPerformed += OnJump;
+            if (playerHealth != null) playerHealth.Damaged += OnPlayerDamaged;
+        }
+        if (flow != null)
+        {
+            flow.RoundStarted += OnRoundStarted;
+            flow.RoundFinished += OnRoundFinished;
+            // 再战重进场景时 RoundStarted 可能早于本组件绑定，用状态补启动。
+            if (flow.IsPlaying && !recording) OnRoundStarted();
+        }
+    }
+
+    private void OnRoundStarted()
+    {
+        recording = true;
+        sessionStart = Time.time;
+        sessionId = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
+        startedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+        sampleTimer = 0f;
+        lastAttackTime = float.NegativeInfinity;
+        lastKnownHealth = playerHealth != null ? playerHealth.CurrentHealth : 0;
+        wasInHoney = false;
+        pendingTelegraphAt = float.NegativeInfinity;
+        pendingTelegraphKind = null;
+        pendingTelegraphConsumed = true;
+
+        events.Clear();
+        samples.Clear();
+        attackIntervals.Clear();
+        reactionLatencies.Clear();
+        attacks = dashes = airDashes = jumps = airJumps = 0;
+        hitsTaken = damageTaken = telegraphs = dodgeReactions = 0;
+        aggressionSamples = honeySamples = distanceSamples = 0;
+        distanceSum = xSum = 0f;
+        minX = float.PositiveInfinity;
+        maxX = float.NegativeInfinity;
+        AddEvent("round_start", Vector2.zero, null, 0f);
+    }
+
+    private void OnRoundFinished(bool victory)
+    {
+        if (!recording) return;
+        if (!victory && player != null)
+        {
+            AddEvent("player_death", player.transform.position, null, 0f);
+        }
+        SaveSession(victory ? "victory" : "defeat");
+    }
+
+    private void Update()
+    {
+        if (Input.GetKeyDown(KeyCode.F3)) showPanel = !showPanel;
+        if (!recording || player == null || Time.timeScale <= 0f) return;
+
+        sampleTimer += Time.deltaTime;
+        if (sampleTimer < SampleInterval) return;
+        sampleTimer = 0f;
+
+        Vector2 position = player.transform.position;
+        bool inHoney = player.InHoney;
+        float nearest = NearestEnemyDistance(position);
+        samples.Add(new PositionSample
+        {
+            t = Time.time - sessionStart,
+            x = position.x,
+            y = position.y,
+            enemyDist = nearest,
+            grounded = player.IsGrounded,
+            inHoney = inHoney
+        });
+
+        xSum += position.x;
+        minX = Mathf.Min(minX, position.x);
+        maxX = Mathf.Max(maxX, position.x);
+        if (inHoney) honeySamples++;
+        if (!wasInHoney && inHoney) AddEvent("honey_enter", position, null, 0f);
+        wasInHoney = inHoney;
+        if (nearest < float.PositiveInfinity)
+        {
+            distanceSamples++;
+            distanceSum += nearest;
+            if (nearest <= AggressionDistance) aggressionSamples++;
+        }
+    }
+
+    private float NearestEnemyDistance(Vector2 position)
+    {
+        float nearest = float.PositiveInfinity;
+        foreach (BeeEnemy bee in FindObjectsByType<BeeEnemy>(FindObjectsSortMode.None))
+        {
+            if (bee.IsAlive) nearest = Mathf.Min(nearest, Vector2.Distance(position, bee.transform.position));
+        }
+        foreach (SwarmGuardian guardian in FindObjectsByType<SwarmGuardian>(FindObjectsSortMode.None))
+        {
+            if (guardian.IsAlive) nearest = Mathf.Min(nearest, Vector2.Distance(position, guardian.transform.position));
+        }
+        return nearest;
+    }
+
+    private void OnAttack()
+    {
+        if (!recording || player == null) return;
+        attacks++;
+        float now = Time.time;
+        if (lastAttackTime > float.NegativeInfinity) attackIntervals.Add(now - lastAttackTime);
+        lastAttackTime = now;
+        AddEvent("attack", player.transform.position, null, 0f);
+    }
+
+    private void OnDash(bool aerial)
+    {
+        if (!recording || player == null) return;
+        if (aerial) airDashes++; else dashes++;
+        AddEvent(aerial ? "air_dash" : "dash", player.transform.position, null, 0f);
+        TryRecordReaction(aerial ? "air_dash" : "dash");
+    }
+
+    private void OnJump(bool aerial)
+    {
+        if (!recording || player == null) return;
+        if (aerial) airJumps++; else jumps++;
+        AddEvent(aerial ? "air_jump" : "jump", player.transform.position, null, 0f);
+        TryRecordReaction(aerial ? "air_jump" : "jump");
+    }
+
+    private void OnPlayerDamaged()
+    {
+        if (!recording || player == null || playerHealth == null) return;
+        int current = playerHealth.CurrentHealth;
+        int loss = Mathf.Max(0, lastKnownHealth - current);
+        lastKnownHealth = current;
+        hitsTaken++;
+        damageTaken += loss;
+        AddEvent("player_hit", player.transform.position, null, loss);
+    }
+
+    private void OnTelegraph(string kind, Vector2 position)
+    {
+        telegraphs++;
+        pendingTelegraphAt = Time.time;
+        pendingTelegraphKind = kind;
+        pendingTelegraphConsumed = false;
+        AddEvent("telegraph", position, kind, 0f);
+    }
+
+    // 预兆后 ReactionWindow 内的第一次冲刺/跳跃视为一次闪避反应。
+    private void TryRecordReaction(string action)
+    {
+        if (pendingTelegraphConsumed) return;
+        float latency = Time.time - pendingTelegraphAt;
+        if (latency < 0f || latency > ReactionWindow) return;
+        pendingTelegraphConsumed = true;
+        dodgeReactions++;
+        reactionLatencies.Add(latency);
+        AddEvent("reaction", player.transform.position, pendingTelegraphKind + ">" + action, latency);
+    }
+
+    private void AddEvent(string type, Vector2 position, string detail, float value)
+    {
+        events.Add(new BehaviorEvent
+        {
+            t = Time.time - sessionStart,
+            type = type,
+            x = position.x,
+            y = position.y,
+            detail = detail,
+            value = value
+        });
+    }
+
+    private void SaveSession(string outcome)
+    {
+        recording = false;
+        var summary = new SessionSummary
+        {
+            sessionId = sessionId,
+            startedAt = startedAt,
+            duration = Time.time - sessionStart,
+            outcome = outcome,
+            attacks = attacks,
+            dashes = dashes,
+            airDashes = airDashes,
+            jumps = jumps,
+            airJumps = airJumps,
+            hitsTaken = hitsTaken,
+            damageTaken = damageTaken,
+            deaths = outcome == "defeat" ? 1 : 0,
+            telegraphs = telegraphs,
+            dodgeReactions = dodgeReactions,
+            meanReactionLatency = Mean(reactionLatencies),
+            meanAttackInterval = Mean(attackIntervals),
+            attackIntervalStd = Std(attackIntervals),
+            aggressionRatio = distanceSamples > 0 ? (float)aggressionSamples / distanceSamples : 0f,
+            honeyTimeRatio = samples.Count > 0 ? (float)honeySamples / samples.Count : 0f,
+            meanEnemyDistance = distanceSamples > 0 ? distanceSum / distanceSamples : 0f,
+            minX = samples.Count > 0 ? minX : 0f,
+            maxX = samples.Count > 0 ? maxX : 0f,
+            meanX = samples.Count > 0 ? xSum / samples.Count : 0f,
+            samples = samples.Count
+        };
+
+        try
+        {
+            Directory.CreateDirectory(LogDirectory);
+            var log = new SessionLog { summary = summary, events = events, samples = samples };
+            lastSavePath = Path.Combine(LogDirectory, "session_" + sessionId + ".json");
+            File.WriteAllText(lastSavePath, JsonUtility.ToJson(log, true));
+
+            string indexPath = Path.Combine(LogDirectory, "index.json");
+            SessionIndex index = null;
+            if (File.Exists(indexPath))
+            {
+                try { index = JsonUtility.FromJson<SessionIndex>(File.ReadAllText(indexPath)); }
+                catch { index = null; }
+            }
+            if (index == null) index = new SessionIndex();
+            index.sessions.Add(summary);
+            File.WriteAllText(indexPath, JsonUtility.ToJson(index, true));
+            Debug.Log($"[BehaviorTracker] 已保存 {outcome} 对局：{lastSavePath}（事件 {events.Count}，采样 {samples.Count}）");
+        }
+        catch (Exception e)
+        {
+            Debug.LogError("[BehaviorTracker] 保存失败：" + e.Message);
+        }
+    }
+
+    private static float Mean(List<float> values)
+    {
+        if (values.Count == 0) return 0f;
+        float sum = 0f;
+        foreach (float v in values) sum += v;
+        return sum / values.Count;
+    }
+
+    private static float Std(List<float> values)
+    {
+        if (values.Count < 2) return 0f;
+        float mean = Mean(values);
+        float sum = 0f;
+        foreach (float v in values) sum += (v - mean) * (v - mean);
+        return Mathf.Sqrt(sum / (values.Count - 1));
+    }
+
+    private void OnGUI()
+    {
+        if (!showPanel) return;
+        if (labelStyle == null)
+        {
+            labelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14 };
+            labelStyle.normal.textColor = Color.white;
+            titleStyle = new GUIStyle(labelStyle) { fontStyle = FontStyle.Bold, fontSize = 16 };
+        }
+        float scale = Screen.height / 720f;
+        Matrix4x4 previous = GUI.matrix;
+        GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+        float width = 360f;
+        float height = 330f;
+        var rect = new Rect(12f, Screen.height / scale - height - 12f, width, height);
+        GUI.Box(rect, GUIContent.none);
+        GUILayout.BeginArea(new Rect(rect.x + 10f, rect.y + 8f, rect.width - 20f, rect.height - 16f));
+        GUILayout.Label("行为采集调试面板（F3 开关）", titleStyle);
+        GUILayout.Label(recording
+            ? $"记录中  局时 {(Time.time - sessionStart):F1}s  会话 {sessionId}"
+            : "待机（开局自动记录）");
+        GUILayout.Label($"攻击 {attacks}   冲刺 {dashes}+{airDashes}空   跳跃 {jumps}+{airJumps}空");
+        GUILayout.Label($"受击 {hitsTaken}（{damageTaken} 伤害）   预兆 {telegraphs}   闪避反应 {dodgeReactions}");
+        float aggression = distanceSamples > 0 ? (float)aggressionSamples / distanceSamples : 0f;
+        float meanDist = distanceSamples > 0 ? distanceSum / distanceSamples : 0f;
+        GUILayout.Label($"进攻指数 {aggression:P0}   平均敌距 {meanDist:F2}   采样 {samples.Count}");
+        GUILayout.Label($"平均攻击间隔 {Mean(attackIntervals):F2}s   反应延迟 {Mean(reactionLatencies):F2}s");
+        GUILayout.Label("最近事件：");
+        for (int i = Mathf.Max(0, events.Count - 7); i < events.Count; i++)
+        {
+            BehaviorEvent e = events[i];
+            string detail = string.IsNullOrEmpty(e.detail) ? "" : "  " + e.detail;
+            GUILayout.Label($"  {e.t,6:F2}s  {e.type}{detail}");
+        }
+        GUILayout.Label("存档：" + lastSavePath);
+        GUILayout.EndArea();
+        GUI.matrix = previous;
+    }
+}
