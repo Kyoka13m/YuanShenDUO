@@ -96,6 +96,8 @@ public class SwarmGuardian : MonoBehaviour
     public Health Health => health;
     public bool IsAlive => health != null && !health.IsDead;
     public bool IsRolling => state == State.Roll;
+    public CombatStyle OpponentStyle { get; private set; }
+    public void AdaptTo(CombatStyle style) => OpponentStyle = style;
     public event System.Action SummonInterrupted;
 
     private void Awake()
@@ -178,7 +180,7 @@ public class SwarmGuardian : MonoBehaviour
                     stateActionDone = true;
                     if (targetHealth != null && !targetHealth.IsDead && DistanceToTarget() <= meleeRange + 0.35f)
                     {
-                        targetHealth.TakeDamage(meleeDamage);
+                        targetHealth.TakeDamage(meleeDamage, GetInstanceID());
                     }
                 }
                 if (elapsed >= meleeDuration)
@@ -277,31 +279,26 @@ public class SwarmGuardian : MonoBehaviour
             state = State.Melee;
             stateStartedAt = Time.time;
             stateActionDone = false;
-            nextMeleeTime = Time.time + meleeCooldown;
+            nextMeleeTime = Time.time + meleeCooldown * (OpponentStyle == CombatStyle.Greedy ? 0.72f : 1f);
             body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
-            PlayerBehaviorTracker.ReportEnemyTelegraph("boss_melee", body.position);
+            PlayerBehaviorTracker.ReportEnemyTelegraph("boss_melee", body.position, meleeWindup, GetInstanceID());
             return;
         }
         if (Time.time >= nextSummonTime && beePrefab != null)
         {
             BeginCast(State.Summon);
-            nextSummonTime = Time.time + summonCooldown;
-            body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
-            PlayerBehaviorTracker.ReportEnemyTelegraph("boss_summon", body.position);
             return;
         }
         if (Time.time >= nextHoneyTime && distance >= honeyMinRange && distance <= honeyMaxRange
             && Mathf.Abs(delta.y) < 2.5f)
         {
             BeginCast(State.Honey);
-            nextHoneyTime = Time.time + honeyCooldown;
-            body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
-            PlayerBehaviorTracker.ReportEnemyTelegraph("boss_honey", body.position);
             return;
         }
 
         moving = Mathf.Abs(delta.x) > 0.4f;
-        float vx = moving ? Mathf.Sign(delta.x) * moveSpeed : 0f;
+        float chaseSpeed = moveSpeed * (OpponentStyle == CombatStyle.Defensive ? 1.3f : 1f);
+        float vx = moving ? Mathf.Sign(delta.x) * chaseSpeed : 0f;
         body.linearVelocity = new Vector2(vx, body.linearVelocity.y);
 
         if (delta.y > 1.3f && IsGrounded() && Time.time >= nextJumpTime)
@@ -331,7 +328,7 @@ public class SwarmGuardian : MonoBehaviour
         state = State.Roll;
         stateStartedAt = Time.time;
         stateActionDone = false;
-        nextRollTime = Time.time + rollCooldown;
+        nextRollTime = Time.time + rollCooldown * (OpponentStyle == CombatStyle.Aggressive ? 0.65f : 1f);
     }
 
     private void EnterChase()
@@ -348,13 +345,16 @@ public class SwarmGuardian : MonoBehaviour
         stateActionDone = false;
         if (cast == State.Honey) nextHoneyTime = Time.time + honeyCooldown;
         else nextSummonTime = Time.time + summonCooldown;
+        PlayerBehaviorTracker.ReportEnemyTelegraph(cast == State.Honey ? "boss_honey" : "boss_summon",
+            body.position, cast == State.Honey ? honeyWindup : summonWindup, GetInstanceID());
         body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
     }
 
     private void ShootHoney()
     {
         Vector2 velocity = new Vector2(facing * honeyLaunchVelocity.x, honeyLaunchVelocity.y);
-        HoneyProjectile.Create(HoneyOrigin, velocity, groundLayer, honeyPoolWidth, honeyPoolLifetime);
+        float width = honeyPoolWidth * (OpponentStyle == CombatStyle.DashReliant ? 1.5f : 1f);
+        HoneyProjectile.Create(HoneyOrigin, velocity, groundLayer, width, honeyPoolLifetime);
     }
 
     private Vector2 HoneyOrigin => body.position + new Vector2(facing * 0.55f, 0.95f);

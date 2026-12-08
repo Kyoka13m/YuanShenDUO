@@ -98,7 +98,7 @@ public class BeeEnemy : MonoBehaviour
                 attackHasHit = true;
                 if (targetHealth != null && !targetHealth.IsDead && DistanceToTarget() <= attackRange + 0.2f)
                 {
-                    targetHealth.TakeDamage(attackDamage);
+                    targetHealth.TakeDamage(attackDamage, GetInstanceID());
                 }
             }
             if (elapsed >= attackDuration)
@@ -154,7 +154,7 @@ public class BeeEnemy : MonoBehaviour
             attackHasHit = false;
             attackStartedAt = Time.time;
             nextAttackTime = Time.time + attackCooldown;
-            PlayerBehaviorTracker.ReportEnemyTelegraph("bee_attack", body.position);
+            PlayerBehaviorTracker.ReportEnemyTelegraph("bee_attack", body.position, attackWindup, GetInstanceID());
             return;
         }
 

@@ -7,7 +7,7 @@ using UnityEngine.UI;
 [DisallowMultipleComponent]
 public sealed class HiveGameFlow : MonoBehaviour
 {
-    private enum Screen { Title, Playing, Paused, Finishing, Results, Loading }
+    private enum Screen { Title, Playing, Paused, Finishing, Results, Profile, Loading }
 
     [SerializeField] private Player player;
     [SerializeField] private BeeSpawner spawner;
@@ -37,10 +37,13 @@ public sealed class HiveGameFlow : MonoBehaviour
     // 对局生命周期挂钩（PlayerBehaviorTracker 订阅）。
     public event System.Action RoundStarted;
     public event System.Action<bool> RoundFinished;
+    public event System.Action RoundAbandoned;
     public bool IsPlaying => screen == Screen.Playing;
     private Health playerHealth;
     private SwarmGuardian guardian;
     private Screen screen;
+    private Screen profileOrigin;
+    private HiveProfileView profileView;
     private bool guardianAwakening;
     private float elapsed;
     private float resultsAt;
@@ -64,6 +67,7 @@ public sealed class HiveGameFlow : MonoBehaviour
     {
         active = this;
         playerHealth = player.GetComponent<Health>();
+        profileView = new HiveProfileView(titleScreen, resultScreen, resultHeading.font, OpenProfile, CloseProfile);
         progressView.Refresh(HiveProgressStore.Current);
         trialView.RefreshCollection(HiveProgressStore.Current.Records.badges);
         bool replay = restartScene == gameObject.scene.path;
@@ -137,9 +141,30 @@ public sealed class HiveGameFlow : MonoBehaviour
                 Destroy(banner.gameObject);
             }
             Show(Screen.Results);
+            profileView.SetResult();
             progressView.ShowResult(HiveProgressStore.Current, roundResult.Victory, player.BaseMaxHealth);
             Focus(retryButton);
         }
+        else if (screen == Screen.Profile && Input.GetKeyDown(KeyCode.Escape)) CloseProfile();
+    }
+
+    private void OpenProfile()
+    {
+        if (screen != Screen.Title && screen != Screen.Results) return;
+        profileOrigin = screen;
+        string encounter = guardianStartedAt < 0 ? "本局守护者尚未登场。" :
+            $"本局登场对策　{PlayerCombatProfile.Tactic(spawner.OpponentStyle)}" +
+            (spawner.OpponentStyle == CombatStyle.Observing ? "　·　观察中" : spawner.ReadFromHistory ? "　·　来自历史交战" : "　·　来自本局蜂群战");
+        profileView.Open(profileOrigin == Screen.Results, encounter);
+        Show(Screen.Profile);
+        Focus(profileView.Back);
+    }
+
+    private void CloseProfile()
+    {
+        if (screen != Screen.Profile) return;
+        Show(profileOrigin);
+        Focus(profileOrigin == Screen.Title ? profileView.TitleEntry : profileView.ResultEntry);
     }
 
     public void Begin()
@@ -188,6 +213,7 @@ public sealed class HiveGameFlow : MonoBehaviour
     private void Reload(bool replay)
     {
         if (screen != Screen.Paused && screen != Screen.Results) return;
+        if (screen == Screen.Paused) RoundAbandoned?.Invoke();
         RetryPendingSave();
         restartScene = replay ? gameObject.scene.path : null;
         screen = Screen.Loading;
@@ -200,13 +226,14 @@ public sealed class HiveGameFlow : MonoBehaviour
         bool playing = next == Screen.Playing;
         Time.timeScale = playing || next == Screen.Finishing ? 1f : 0f;
         player.SetControlsEnabled(playing);
-        healthHud.SetActive(next != Screen.Title);
+        healthHud.SetActive(next != Screen.Title && next != Screen.Profile);
         objectiveHud.SetActive(playing);
         if (airActionLabel != null) airActionLabel.gameObject.SetActive(playing && HiveProgressStore.Current.Level >= HiveGrowth.DoubleJumpLevel);
         progressView.SetCombatVisible(playing);
         titleScreen.SetActive(next == Screen.Title);
         pauseScreen.SetActive(next == Screen.Paused);
         resultScreen.SetActive(next == Screen.Results);
+        profileView.Page.SetActive(next == Screen.Profile);
     }
 
     private static void Focus(Button button)
@@ -253,7 +280,8 @@ public sealed class HiveGameFlow : MonoBehaviour
         guardian = spawned;
         guardianStartedAt = ElapsedCentiseconds;
         ObserveGuardian();
-        objectiveLabel.text = "击败蜂群守护者";
+        objectiveLabel.text = guardian.OpponentStyle == CombatStyle.Observing ? "击败蜂群守护者" :
+            "击败守护者 · " + PlayerCombatProfile.Tactic(guardian.OpponentStyle);
         feedback.PlayMusic(true);
     }
 

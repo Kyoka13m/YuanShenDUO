@@ -29,6 +29,8 @@ public class BeeSpawner : MonoBehaviour
     private int spawnSequence;
     private int beeKillCount;
     private bool guardianAwakened;
+    public CombatStyle OpponentStyle { get; private set; }
+    public bool ReadFromHistory { get; private set; }
 
     public int BeeKillCount => beeKillCount;
     public GuardianOpening Opening { get; private set; }
@@ -125,6 +127,8 @@ public class BeeSpawner : MonoBehaviour
             return;
         }
         guardianAwakened = true;
+        OpponentStyle = PlayerBehaviorTracker.ReadOpponent(out bool fromHistory);
+        ReadFromHistory = fromHistory;
         GuardianAwakening?.Invoke();
         string warning = Opening switch
         {
@@ -132,6 +136,8 @@ public class BeeSpawner : MonoBehaviour
             GuardianOpening.Summon => "守护者将召蜂 · 可出刀打断",
             _ => "你惹怒了蜂群守护者"
         };
+        if (OpponentStyle != CombatStyle.Observing)
+            warning += "\n" + PlayerCombatProfile.Label(OpponentStyle) + "  ·  " + PlayerCombatProfile.Tactic(OpponentStyle);
         BossAnnouncement.Show(warning, guardianDelay);
         StartCoroutine(AwakenGuardian());
     }
@@ -151,6 +157,7 @@ public class BeeSpawner : MonoBehaviour
         guardian.name = "Swarm Guardian";
         guardian.SetTarget(player);
         guardian.SetBeeSpawnArea(spawnArea);
+        guardian.AdaptTo(OpponentStyle);
         guardian.StartOpening(Opening);
         if (guardianHealthBar != null)
         {

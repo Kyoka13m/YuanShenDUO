@@ -379,15 +379,13 @@ public class Player : MonoBehaviour
 
     private void TryDash(int direction)
     {
-        if (InHoney || dashStepsRemaining > 0) return;
+        if (!CanDashNow) return;
         if (isGrounded)
         {
-            if (Level < HiveGrowth.GroundDashLevel || Time.fixedTime < nextGroundDash) return;
             nextGroundDash = Time.fixedTime + groundDashCooldown;
         }
         else
         {
-            if (Level < HiveGrowth.AirDashLevel || !AirActionAvailable) return;
             SetAirAction(false);
             groundLeaveTimer = -1f;
         }
@@ -400,6 +398,10 @@ public class Player : MonoBehaviour
         HiveFeedback.Play(HiveFeedback.Sound.Dash);
         DashPerformed?.Invoke(airDash);
     }
+
+    public bool CanDashNow => !InHoney && dashStepsRemaining == 0 && (isGrounded
+        ? Level >= HiveGrowth.GroundDashLevel && Time.fixedTime >= nextGroundDash
+        : Level >= HiveGrowth.AirDashLevel && AirActionAvailable);
 
     private void SetAirAction(bool available)
     {

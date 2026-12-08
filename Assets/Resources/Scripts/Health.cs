@@ -13,6 +13,8 @@ public class Health : MonoBehaviour
     public int CurrentHealth => currentHealth;
     public int MaxHealth => Mathf.Max(1, maxHealth);
     public bool IsDead => currentHealth <= 0;
+    public int LastDamageAmount { get; private set; }
+    public int LastDamageSource { get; private set; }
     public event Action<int, int> Changed;
     public event Action Damaged;
     public event Action Died;
@@ -37,7 +39,9 @@ public class Health : MonoBehaviour
         }
     }
 
-    public bool TakeDamage(int amount)
+    public bool TakeDamage(int amount) => TakeDamage(amount, 0);
+
+    public bool TakeDamage(int amount, int sourceId)
     {
         if (amount <= 0 || IsDead || Time.time < nextDamageTime)
         {
@@ -45,10 +49,13 @@ public class Health : MonoBehaviour
         }
 
         nextDamageTime = Time.time + invulnerabilityDuration;
+        LastDamageSource = sourceId;
+        LastDamageAmount = Mathf.Min(currentHealth, amount);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         if (IsDamageLockedForTesting?.Invoke() == true)
         {
             // Keep hit feedback and no-hit tracking active during testing.
+            LastDamageAmount = 0;
             Damaged?.Invoke();
             return true;
         }

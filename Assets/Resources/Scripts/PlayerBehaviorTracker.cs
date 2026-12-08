@@ -13,9 +13,10 @@ using UnityEngine.SceneManagement;
 [DefaultExecutionOrder(-40)]
 public sealed class PlayerBehaviorTracker : MonoBehaviour
 {
-    private const float SampleInterval = 0.25f;
-    private const float ReactionWindow = 0.5f;
-    private const float AggressionDistance = 2.2f;
+    public const float SampleInterval = 0.25f;
+    public const float ReactionWindow = 0.5f;
+    public const float AggressionDistance = 2.2f;
+    private const int HistoryLimit = 5;
 
     [Serializable]
     public class BehaviorEvent
@@ -26,6 +27,8 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         public float y;
         public string detail;
         public float value;
+        public int sourceId;
+        public bool dashReady;
     }
 
     [Serializable]
@@ -66,15 +69,18 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         public float maxX;
         public float meanX;
         public int samples;
+        public string combatStyle;
+        public float combatAttacksPerMinute, combatAggression, dashReliance, greedIndex;
     }
 
     [Serializable]
     public class SessionLog
     {
-        public int schemaVersion = 1;
+        public int schemaVersion = 2;
         public SessionSummary summary;
         public List<BehaviorEvent> events;
         public List<PositionSample> samples;
+        public PlayerCombatProfile profile;
     }
 
     [Serializable]
@@ -95,7 +101,6 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
     private string startedAt;
     private float sampleTimer;
     private float lastAttackTime = float.NegativeInfinity;
-    private int lastKnownHealth;
     private bool wasInHoney;
 
     private float pendingTelegraphAt = float.NegativeInfinity;
@@ -116,6 +121,18 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
     private string lastSavePath = "(尚未保存)";
     private GUIStyle labelStyle;
     private GUIStyle titleStyle;
+    private readonly List<PlayerCombatProfile> recent = new List<PlayerCombatProfile>();
+    public static PlayerCombatProfile LastRound { get; private set; }
+    public static PlayerCombatProfile Memory { get; private set; }
+    public static int MemoryRounds => instance != null ? instance.recent.Count : 0;
+
+    public static CombatStyle ReadOpponent(out bool fromHistory)
+    {
+        CombatStyle current = instance != null && instance.recording
+            ? PlayerCombatProfile.Analyze(instance.CurrentLog()).Style : CombatStyle.Observing;
+        fromHistory = current == CombatStyle.Observing && Memory != null && Memory.Style != CombatStyle.Observing;
+        return fromHistory ? Memory.Style : current;
+    }
 
     public static string LogDirectory => Path.Combine(Application.persistentDataPath, "BehaviorLogs");
 
@@ -123,6 +140,8 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
     private static void ResetStatics()
     {
         instance = null;
+        LastRound = null;
+        Memory = null;
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -134,16 +153,17 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
     }
 
     // 敌人抬手预兆入口：BeeEnemy / SwarmGuardian 在开始攻击前摇时调用。
-    public static void ReportEnemyTelegraph(string kind, Vector2 position)
+    public static void ReportEnemyTelegraph(string kind, Vector2 position, float windup = 0f, int sourceId = 0)
     {
         if (instance == null || !instance.recording) return;
-        instance.OnTelegraph(kind, position);
+        instance.OnTelegraph(kind, position, windup, sourceId);
     }
 
     private void Awake()
     {
         instance = this;
         DontDestroyOnLoad(gameObject);
+        LoadHistory();
         SceneManager.sceneLoaded += OnSceneLoaded;
         Rebind();
     }
@@ -163,6 +183,7 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
 
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
+        if (mode == LoadSceneMode.Single && recording && flow == null) SaveSession("abandoned");
         Rebind();
     }
 
@@ -179,6 +200,7 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         {
             flow.RoundStarted -= OnRoundStarted;
             flow.RoundFinished -= OnRoundFinished;
+            flow.RoundAbandoned -= OnRoundAbandoned;
         }
         player = null;
         playerHealth = null;
@@ -202,6 +224,7 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         {
             flow.RoundStarted += OnRoundStarted;
             flow.RoundFinished += OnRoundFinished;
+            flow.RoundAbandoned += OnRoundAbandoned;
             // 再战重进场景时 RoundStarted 可能早于本组件绑定，用状态补启动。
             if (flow.IsPlaying && !recording) OnRoundStarted();
         }
@@ -215,7 +238,7 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         startedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
         sampleTimer = 0f;
         lastAttackTime = float.NegativeInfinity;
-        lastKnownHealth = playerHealth != null ? playerHealth.CurrentHealth : 0;
+        LastRound = null;
         wasInHoney = false;
         pendingTelegraphAt = float.NegativeInfinity;
         pendingTelegraphKind = null;
@@ -244,6 +267,11 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         SaveSession(victory ? "victory" : "defeat");
     }
 
+    private void OnRoundAbandoned()
+    {
+        if (recording) SaveSession("abandoned");
+    }
+
     private void Update()
     {
         if (Input.GetKeyDown(KeyCode.F3)) showPanel = !showPanel;
@@ -251,7 +279,7 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
 
         sampleTimer += Time.deltaTime;
         if (sampleTimer < SampleInterval) return;
-        sampleTimer = 0f;
+        sampleTimer %= SampleInterval;
 
         Vector2 position = player.transform.position;
         bool inHoney = player.InHoney;
@@ -261,7 +289,7 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
             t = Time.time - sessionStart,
             x = position.x,
             y = position.y,
-            enemyDist = nearest,
+            enemyDist = float.IsInfinity(nearest) ? -1f : nearest,
             grounded = player.IsGrounded,
             inHoney = inHoney
         });
@@ -271,6 +299,7 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         maxX = Mathf.Max(maxX, position.x);
         if (inHoney) honeySamples++;
         if (!wasInHoney && inHoney) AddEvent("honey_enter", position, null, 0f);
+        if (wasInHoney && !inHoney) AddEvent("honey_exit", position, null, 0f);
         wasInHoney = inHoney;
         if (nearest < float.PositiveInfinity)
         {
@@ -301,7 +330,7 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         float now = Time.time;
         if (lastAttackTime > float.NegativeInfinity) attackIntervals.Add(now - lastAttackTime);
         lastAttackTime = now;
-        AddEvent("attack", player.transform.position, null, 0f);
+        AddEvent("attack", player.transform.position, player.IsGrounded ? "ground" : "air", 0f);
     }
 
     private void OnDash(bool aerial)
@@ -323,21 +352,19 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
     private void OnPlayerDamaged()
     {
         if (!recording || player == null || playerHealth == null) return;
-        int current = playerHealth.CurrentHealth;
-        int loss = Mathf.Max(0, lastKnownHealth - current);
-        lastKnownHealth = current;
+        int loss = playerHealth.LastDamageAmount;
         hitsTaken++;
         damageTaken += loss;
-        AddEvent("player_hit", player.transform.position, null, loss);
+        AddEvent("player_hit", player.transform.position, null, loss, playerHealth.LastDamageSource);
     }
 
-    private void OnTelegraph(string kind, Vector2 position)
+    private void OnTelegraph(string kind, Vector2 position, float windup, int sourceId)
     {
         telegraphs++;
         pendingTelegraphAt = Time.time;
         pendingTelegraphKind = kind;
         pendingTelegraphConsumed = false;
-        AddEvent("telegraph", position, kind, 0f);
+        AddEvent("telegraph", position, kind, windup, sourceId, player != null && player.CanDashNow);
     }
 
     // 预兆后 ReactionWindow 内的第一次冲刺/跳跃视为一次闪避反应。
@@ -352,17 +379,65 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         AddEvent("reaction", player.transform.position, pendingTelegraphKind + ">" + action, latency);
     }
 
-    private void AddEvent(string type, Vector2 position, string detail, float value)
+    private void AddEvent(string type, Vector2 position, string detail, float value, int sourceId = 0, bool dashReady = false)
     {
         events.Add(new BehaviorEvent
         {
-            t = Time.time - sessionStart,
+            t = Mathf.Max(events.Count > 0 ? events[events.Count - 1].t : 0f, Time.time - sessionStart),
             type = type,
             x = position.x,
             y = position.y,
             detail = detail,
-            value = value
+            value = value,
+            sourceId = sourceId,
+            dashReady = dashReady
         });
+    }
+
+    private SessionLog CurrentLog() => new SessionLog
+    {
+        summary = new SessionSummary { duration = Time.time - sessionStart },
+        events = events,
+        samples = samples
+    };
+
+    private void LoadHistory()
+    {
+        try
+        {
+            if (Directory.Exists(LogDirectory))
+            {
+                // The files are authoritative even if a previous index write failed.
+                string[] paths = Directory.GetFiles(LogDirectory, "session_*.json");
+                Array.Sort(paths, StringComparer.Ordinal);
+                for (int i = paths.Length - 1; i >= 0 && recent.Count < HistoryLimit; i--)
+                {
+                    try
+                    {
+                        var log = JsonUtility.FromJson<SessionLog>(File.ReadAllText(paths[i]));
+                        if (log?.summary == null || log.events == null || log.samples == null ||
+                            log.schemaVersion < 1 || log.schemaVersion > 2 ||
+                            (log.summary.outcome != "defeat" && log.summary.outcome != "victory")) continue;
+                        recent.Insert(0, PlayerCombatProfile.Analyze(log));
+                    }
+                    catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        Debug.LogWarning("[BehaviorTracker] 跳过无法读取的记录 " + Path.GetFileName(paths[i]));
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+        {
+            Debug.LogWarning("[BehaviorTracker] 无法读取历史记录：" + ex.Message);
+        }
+        RefreshMemory();
+    }
+
+    private void RefreshMemory()
+    {
+        Memory = new PlayerCombatProfile();
+        foreach (var round in recent) Memory.Add(round);
     }
 
     private void SaveSession(string outcome)
@@ -396,12 +471,28 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
             samples = samples.Count
         };
 
+        var log = new SessionLog { summary = summary, events = events, samples = samples };
+        log.profile = PlayerCombatProfile.Analyze(log);
+        summary.combatStyle = PlayerCombatProfile.Label(log.profile.Style);
+        // A missing denominator is distinct from observing zero matching actions.
+        summary.combatAttacksPerMinute = log.profile.combatSeconds > 0 ? log.profile.AttacksPerMinute : -1f;
+        summary.combatAggression = log.profile.combatSeconds > 0 ? log.profile.Aggression : -1f;
+        summary.dashReliance = log.profile.dashWindows > 0 ? log.profile.DashReliance : -1f;
+        summary.greedIndex = log.profile.meleeWindows > 0 ? log.profile.Greed : -1f;
+        if (outcome != "abandoned")
+        {
+            LastRound = log.profile;
+            recent.Add(LastRound);
+            if (recent.Count > HistoryLimit) recent.RemoveAt(0);
+            RefreshMemory();
+        }
+
         try
         {
             Directory.CreateDirectory(LogDirectory);
-            var log = new SessionLog { summary = summary, events = events, samples = samples };
             lastSavePath = Path.Combine(LogDirectory, "session_" + sessionId + ".json");
-            File.WriteAllText(lastSavePath, JsonUtility.ToJson(log, true));
+            File.WriteAllText(lastSavePath + ".tmp", JsonUtility.ToJson(log, true));
+            File.Move(lastSavePath + ".tmp", lastSavePath);
 
             string indexPath = Path.Combine(LogDirectory, "index.json");
             SessionIndex index = null;
@@ -411,6 +502,7 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
                 catch { index = null; }
             }
             if (index == null) index = new SessionIndex();
+            if (index.sessions == null) index.sessions = new List<SessionSummary>();
             index.sessions.Add(summary);
             File.WriteAllText(indexPath, JsonUtility.ToJson(index, true));
             Debug.Log($"[BehaviorTracker] 已保存 {outcome} 对局：{lastSavePath}（事件 {events.Count}，采样 {samples.Count}）");
