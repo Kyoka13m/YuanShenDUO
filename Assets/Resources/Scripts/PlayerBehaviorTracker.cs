@@ -119,6 +119,19 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
 
     public static string LogDirectory => Path.Combine(Application.persistentDataPath, "BehaviorLogs");
 
+    // 实时统计只读出口（PlayerProfile 画像层读取，不影响采集逻辑）。
+    public bool IsRecording => recording;
+    public float LiveDuration => recording ? Time.time - sessionStart : 0f;
+    public int LiveAttacks => attacks;
+    public int LiveTelegraphs => telegraphs;
+    public int LiveSamples => samples.Count;
+    public int LiveDamageTaken => damageTaken;
+    public float LiveAggressionRatio => distanceSamples > 0 ? (float)aggressionSamples / distanceSamples : 0f;
+    public float LiveRollDependency => telegraphs > 0 ? (float)dodgeReactions / telegraphs : 0f;
+    public float LiveMeanReactionLatency => Mean(reactionLatencies);
+    public float LiveMeanEnemyDistance => distanceSamples > 0 ? distanceSum / distanceSamples : 0f;
+    public float LiveMeanAttackInterval => Mean(attackIntervals);
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics()
     {

@@ -34,6 +34,9 @@ public class BeeEnemy : MonoBehaviour
     private Collider2D targetCollider;
     private float nextAttackTime;
     private float attackStartedAt = float.NegativeInfinity;
+    // AI 动态适配（第 3 周）：本次攻击的实际前摇与是否为假动作。
+    private float activeWindup;
+    private bool attackFeint;
     private float hitUntil;
     private float staggerUntil;
     private float nextStaggerTime;
@@ -93,7 +96,14 @@ public class BeeEnemy : MonoBehaviour
         if (attacking)
         {
             float elapsed = Time.time - attackStartedAt;
-            if (!attackHasHit && elapsed >= attackWindup)
+            if (attackFeint && !attackHasHit && elapsed >= activeWindup * 0.6f)
+            {
+                // 假动作：抬手到 60% 即收招，骗出翻滚后快速接真攻击。
+                attacking = false;
+                attackFeint = false;
+                nextAttackTime = Time.time + 0.4f;
+            }
+            else if (!attackHasHit && elapsed >= activeWindup)
             {
                 attackHasHit = true;
                 if (targetHealth != null && !targetHealth.IsDead && DistanceToTarget() <= attackRange + 0.2f)
@@ -101,7 +111,7 @@ public class BeeEnemy : MonoBehaviour
                     targetHealth.TakeDamage(attackDamage);
                 }
             }
-            if (elapsed >= attackDuration)
+            if (attacking && elapsed >= attackDuration)
             {
                 attacking = false;
             }
@@ -153,8 +163,10 @@ public class BeeEnemy : MonoBehaviour
             attacking = true;
             attackHasHit = false;
             attackStartedAt = Time.time;
-            nextAttackTime = Time.time + attackCooldown;
-            PlayerBehaviorTracker.ReportEnemyTelegraph("bee_attack", body.position);
+            activeWindup = attackWindup * AdaptiveAI.BeeWindupScale;
+            attackFeint = Random.value < AdaptiveAI.BeeFeintChance;
+            nextAttackTime = Time.time + attackCooldown * AdaptiveAI.BeeCooldownScale;
+            PlayerBehaviorTracker.ReportEnemyTelegraph(attackFeint ? "bee_feint" : "bee_attack", body.position);
             return;
         }
 

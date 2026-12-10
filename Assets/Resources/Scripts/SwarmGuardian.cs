@@ -88,6 +88,10 @@ public class SwarmGuardian : MonoBehaviour
     private float nextHoneyTime;
     private float nextSummonTime;
     private float nextJumpTime;
+    // AI 动态适配（第 3 周）：本次近战的实际前摇、是否假动作、玩家收刀检测。
+    private float activeMeleeWindup;
+    private bool meleeFeint;
+    private bool wasPlayerAttacking;
     private float hitUntil;
     private float nextStaggerTime;
     private bool moving;
@@ -169,11 +173,27 @@ public class SwarmGuardian : MonoBehaviour
             return;
         }
 
+        // 贪刀反击：玩家收刀瞬间授予反击窗口（翻滚后撤中也生效，回到 Chase 立即出招）。
+        bool playerAttacking = target != null && target.IsAttacking;
+        if (wasPlayerAttacking && !playerAttacking && AdaptiveAI.GreedyCounterActive)
+        {
+            nextMeleeTime = Mathf.Min(nextMeleeTime, Time.time + 0.12f);
+        }
+        wasPlayerAttacking = playerAttacking;
+
         float elapsed = Time.time - stateStartedAt;
         switch (state)
         {
             case State.Melee:
-                if (!stateActionDone && elapsed >= meleeWindup)
+                if (meleeFeint && !stateActionDone && elapsed >= activeMeleeWindup * 0.55f)
+                {
+                    // 假动作：前摇过半即收刀，骗出翻滚后短延迟接真斩击。
+                    meleeFeint = false;
+                    nextMeleeTime = Time.time + 0.5f;
+                    EnterChase();
+                    break;
+                }
+                if (!stateActionDone && elapsed >= activeMeleeWindup)
                 {
                     stateActionDone = true;
                     if (targetHealth != null && !targetHealth.IsDead && DistanceToTarget() <= meleeRange + 0.35f)
@@ -277,9 +297,11 @@ public class SwarmGuardian : MonoBehaviour
             state = State.Melee;
             stateStartedAt = Time.time;
             stateActionDone = false;
-            nextMeleeTime = Time.time + meleeCooldown;
+            activeMeleeWindup = meleeWindup * AdaptiveAI.GuardianWindupScale;
+            meleeFeint = Random.value < AdaptiveAI.GuardianFeintChance;
+            nextMeleeTime = Time.time + meleeCooldown * AdaptiveAI.GuardianCooldownScale;
             body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
-            PlayerBehaviorTracker.ReportEnemyTelegraph("boss_melee", body.position);
+            PlayerBehaviorTracker.ReportEnemyTelegraph(meleeFeint ? "boss_feint" : "boss_melee", body.position);
             return;
         }
         if (Time.time >= nextSummonTime && beePrefab != null)
@@ -294,7 +316,7 @@ public class SwarmGuardian : MonoBehaviour
             && Mathf.Abs(delta.y) < 2.5f)
         {
             BeginCast(State.Honey);
-            nextHoneyTime = Time.time + honeyCooldown;
+            nextHoneyTime = Time.time + honeyCooldown * AdaptiveAI.GuardianHoneyCooldownScale;
             body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
             PlayerBehaviorTracker.ReportEnemyTelegraph("boss_honey", body.position);
             return;
@@ -331,7 +353,7 @@ public class SwarmGuardian : MonoBehaviour
         state = State.Roll;
         stateStartedAt = Time.time;
         stateActionDone = false;
-        nextRollTime = Time.time + rollCooldown;
+        nextRollTime = Time.time + rollCooldown * AdaptiveAI.GuardianRollCooldownScale;
     }
 
     private void EnterChase()
@@ -346,7 +368,7 @@ public class SwarmGuardian : MonoBehaviour
         state = cast;
         stateStartedAt = Time.time;
         stateActionDone = false;
-        if (cast == State.Honey) nextHoneyTime = Time.time + honeyCooldown;
+        if (cast == State.Honey) nextHoneyTime = Time.time + honeyCooldown * AdaptiveAI.GuardianHoneyCooldownScale;
         else nextSummonTime = Time.time + summonCooldown;
         body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
     }
