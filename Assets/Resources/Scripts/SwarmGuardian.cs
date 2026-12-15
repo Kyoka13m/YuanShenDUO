@@ -67,6 +67,7 @@ public class SwarmGuardian : MonoBehaviour
     private Player target;
     private Health targetHealth;
     private Collider2D targetCollider;
+    private Rigidbody2D targetBody;
     private ContactFilter2D groundContacts;
     private Rect beeSpawnArea;
 
@@ -159,6 +160,7 @@ public class SwarmGuardian : MonoBehaviour
         target = player;
         targetHealth = player != null ? player.GetComponent<Health>() : null;
         targetCollider = player != null ? player.GetComponent<Collider2D>() : null;
+        targetBody = player != null ? player.GetComponent<Rigidbody2D>() : null;
     }
 
     public void SetBeeSpawnArea(Rect area)
@@ -174,10 +176,12 @@ public class SwarmGuardian : MonoBehaviour
         }
 
         // 贪刀反击：玩家收刀瞬间授予反击窗口（翻滚后撤中也生效，回到 Chase 立即出招）。
+        // 第 4 周：反击延迟随记忆深度缩短（0.12s → 0.08s 封顶）。
         bool playerAttacking = target != null && target.IsAttacking;
         if (wasPlayerAttacking && !playerAttacking && AdaptiveAI.GreedyCounterActive)
         {
-            nextMeleeTime = Mathf.Min(nextMeleeTime, Time.time + 0.12f);
+            nextMeleeTime = Mathf.Min(nextMeleeTime, Time.time + AdaptiveAI.GreedyCounterDelay);
+            AdaptiveAI.ReportCounter();
         }
         wasPlayerAttacking = playerAttacking;
 
@@ -299,6 +303,7 @@ public class SwarmGuardian : MonoBehaviour
             stateActionDone = false;
             activeMeleeWindup = meleeWindup * AdaptiveAI.GuardianWindupScale;
             meleeFeint = Random.value < AdaptiveAI.GuardianFeintChance;
+            if (meleeFeint) AdaptiveAI.ReportFeint();
             nextMeleeTime = Time.time + meleeCooldown * AdaptiveAI.GuardianCooldownScale;
             body.linearVelocity = new Vector2(0f, body.linearVelocity.y);
             PlayerBehaviorTracker.ReportEnemyTelegraph(meleeFeint ? "boss_feint" : "boss_melee", body.position);
@@ -376,6 +381,20 @@ public class SwarmGuardian : MonoBehaviour
     private void ShootHoney()
     {
         Vector2 velocity = new Vector2(facing * honeyLaunchVelocity.x, honeyLaunchVelocity.y);
+        // 连续策略：移动可预测性越高，预判弹道占固定弹道的比例越大。
+        if (AdaptiveAI.HoneyPredictionActive && target != null)
+        {
+            Vector2 playerVelocity = targetBody != null ? targetBody.linearVelocity : Vector2.zero;
+            float predictedX = target.transform.position.x + playerVelocity.x * AdaptiveAI.HoneyLeadTime;
+            predictedX = Mathf.Clamp(predictedX, -arenaHalfWidth, arenaHalfWidth);
+            const float flightTime = 0.72f; // 与出手仰速 3.5、重力倍率 1.2 匹配的落点飞行时间
+            float vx = Mathf.Clamp((predictedX - HoneyOrigin.x) / flightTime, -10f, 10f);
+            if (Mathf.Abs(vx) >= 2f)
+            {
+                velocity.x = Mathf.Lerp(velocity.x, vx, AdaptiveAI.HoneyPredictionIntensity);
+                AdaptiveAI.ReportHoneyPrediction();
+            }
+        }
         HoneyProjectile.Create(HoneyOrigin, velocity, groundLayer, honeyPoolWidth, honeyPoolLifetime);
     }
 
@@ -430,6 +449,12 @@ public class SwarmGuardian : MonoBehaviour
             return;
         }
         float centerX = body.position.x;
+        // 连续策略：站位偏离中心越远、越稳定、证据越足，蜂群中心越偏向惯常站位。
+        if (AdaptiveAI.SummonTargetingActive)
+        {
+            centerX = Mathf.Lerp(body.position.x, AdaptiveAI.PlayerMeanX, AdaptiveAI.SummonTargetingBlend);
+            AdaptiveAI.ReportTargetedSummon();
+        }
         bool useSpawnArea = beeSpawnArea.width > 0f && beeSpawnArea.height > 0f;
         if (useSpawnArea)
         {

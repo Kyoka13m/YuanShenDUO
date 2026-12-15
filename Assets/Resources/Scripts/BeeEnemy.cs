@@ -165,6 +165,7 @@ public class BeeEnemy : MonoBehaviour
             attackStartedAt = Time.time;
             activeWindup = attackWindup * AdaptiveAI.BeeWindupScale;
             attackFeint = Random.value < AdaptiveAI.BeeFeintChance;
+            if (attackFeint) AdaptiveAI.ReportFeint();
             nextAttackTime = Time.time + attackCooldown * AdaptiveAI.BeeCooldownScale;
             PlayerBehaviorTracker.ReportEnemyTelegraph(attackFeint ? "bee_feint" : "bee_attack", body.position);
             return;
