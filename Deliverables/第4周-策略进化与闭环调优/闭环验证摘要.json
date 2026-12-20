@@ -1,0 +1,16 @@
+{
+  "method": "continuous player metrics -> continuous strategy response; deterministic closed-loop simulation; not human playtest",
+  "usesDiscreteStyleForDecisions": false,
+  "seed": 20261215,
+  "profiles": 2,
+  "roundsPerProfile": 5,
+  "wins": 8,
+  "rounds": 10,
+  "winRate": 0.800,
+  "meanKillTimeSeconds": 49.531,
+  "observedDifficultyMin": 0.800,
+  "observedDifficultyMax": 0.980,
+  "boundsFailures": 0,
+  "continuousResponseMonotonic": true,
+  "difficultyBounds": [0.8, 1.25]
+}

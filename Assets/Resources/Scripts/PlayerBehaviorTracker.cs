@@ -62,12 +62,15 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         public float meanReactionLatency;
         public float meanAttackInterval;
         public float attackIntervalStd;
+        public float greedRatio;
         public float aggressionRatio;
         public float honeyTimeRatio;
         public float meanEnemyDistance;
         public float minX;
         public float maxX;
         public float meanX;
+        public float movementPredictability;
+        public float positionStability;
         public int samples;
         public string combatStyle;
         public float combatAttacksPerMinute, combatAggression, dashReliance, greedIndex;
@@ -115,7 +118,10 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
     private int attacks, dashes, airDashes, jumps, airJumps;
     private int hitsTaken, damageTaken, telegraphs, dodgeReactions;
     private int aggressionSamples, honeySamples, distanceSamples;
-    private float distanceSum, xSum, minX, maxX;
+    private float distanceSum, xSum, xSquareSum, minX, maxX;
+    private float sampleStartX, lastSampleX, lastSampleAt;
+    private float horizontalPath, meanAbsHorizontalSpeed;
+    private bool hasPreviousSample;
 
     private bool showPanel;
     private string lastSavePath = "(尚未保存)";
@@ -135,6 +141,24 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
     }
 
     public static string LogDirectory => Path.Combine(Application.persistentDataPath, "BehaviorLogs");
+
+    // 实时统计只读出口（PlayerProfile 画像层读取，不影响采集逻辑）。
+    public bool IsRecording => recording;
+    public float LiveDuration => recording ? Time.time - sessionStart : 0f;
+    public int LiveAttacks => attacks;
+    public int LiveTelegraphs => telegraphs;
+    public int LiveSamples => samples.Count;
+    public int LiveDamageTaken => damageTaken;
+    public float LiveAggressionRatio => distanceSamples > 0 ? (float)aggressionSamples / distanceSamples : 0f;
+    public float LiveRollDependency => telegraphs > 0 ? (float)dodgeReactions / telegraphs : 0f;
+    public float LiveMeanReactionLatency => Mean(reactionLatencies);
+    public float LiveMeanEnemyDistance => distanceSamples > 0 ? distanceSum / distanceSamples : 0f;
+    public float LiveMeanAttackInterval => Mean(attackIntervals);
+    // 站位偏好（第 4 周策略层读取）：本局采样位置的均值 X。
+    public float LiveMeanX => samples.Count > 0 ? xSum / samples.Count : 0f;
+    public float LiveMovementPredictability => CalculateMovementPredictability(
+        samples.Count, horizontalPath, meanAbsHorizontalSpeed, sampleStartX, lastSampleX);
+    public float LivePositionStability => CalculatePositionStability(samples.Count, xSum, xSquareSum);
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics()
@@ -243,6 +267,9 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         pendingTelegraphAt = float.NegativeInfinity;
         pendingTelegraphKind = null;
         pendingTelegraphConsumed = true;
+        sampleStartX = lastSampleX = player != null ? player.transform.position.x : 0f;
+        lastSampleAt = sessionStart;
+        hasPreviousSample = false;
 
         events.Clear();
         samples.Clear();
@@ -251,7 +278,8 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         attacks = dashes = airDashes = jumps = airJumps = 0;
         hitsTaken = damageTaken = telegraphs = dodgeReactions = 0;
         aggressionSamples = honeySamples = distanceSamples = 0;
-        distanceSum = xSum = 0f;
+        distanceSum = xSum = xSquareSum = 0f;
+        horizontalPath = meanAbsHorizontalSpeed = 0f;
         minX = float.PositiveInfinity;
         maxX = float.NegativeInfinity;
         AddEvent("round_start", Vector2.zero, null, 0f);
@@ -282,6 +310,17 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         sampleTimer %= SampleInterval;
 
         Vector2 position = player.transform.position;
+        float now = Time.time;
+        float deltaTime = Mathf.Max(0.01f, now - lastSampleAt);
+        if (hasPreviousSample)
+        {
+            float deltaX = position.x - lastSampleX;
+            horizontalPath += Mathf.Abs(deltaX);
+            meanAbsHorizontalSpeed += Mathf.Abs(deltaX) / deltaTime;
+        }
+        lastSampleX = position.x;
+        lastSampleAt = now;
+        hasPreviousSample = true;
         bool inHoney = player.InHoney;
         float nearest = NearestEnemyDistance(position);
         samples.Add(new PositionSample
@@ -295,6 +334,7 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         });
 
         xSum += position.x;
+        xSquareSum += position.x * position.x;
         minX = Mathf.Min(minX, position.x);
         maxX = Mathf.Max(maxX, position.x);
         if (inHoney) honeySamples++;
@@ -462,12 +502,16 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
             meanReactionLatency = Mean(reactionLatencies),
             meanAttackInterval = Mean(attackIntervals),
             attackIntervalStd = Std(attackIntervals),
+            greedRatio = RatioBelow(attackIntervals, 0.55f),
             aggressionRatio = distanceSamples > 0 ? (float)aggressionSamples / distanceSamples : 0f,
             honeyTimeRatio = samples.Count > 0 ? (float)honeySamples / samples.Count : 0f,
             meanEnemyDistance = distanceSamples > 0 ? distanceSum / distanceSamples : 0f,
             minX = samples.Count > 0 ? minX : 0f,
             maxX = samples.Count > 0 ? maxX : 0f,
             meanX = samples.Count > 0 ? xSum / samples.Count : 0f,
+            movementPredictability = CalculateMovementPredictability(
+                samples.Count, horizontalPath, meanAbsHorizontalSpeed, sampleStartX, lastSampleX),
+            positionStability = CalculatePositionStability(samples.Count, xSum, xSquareSum),
             samples = samples.Count
         };
 
@@ -528,6 +572,34 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         float sum = 0f;
         foreach (float v in values) sum += (v - mean) * (v - mean);
         return Mathf.Sqrt(sum / (values.Count - 1));
+    }
+
+    private static float RatioBelow(List<float> values, float threshold)
+    {
+        if (values.Count == 0) return 0f;
+        int matches = 0;
+        foreach (float value in values)
+            if (value < threshold) matches++;
+        return (float)matches / values.Count;
+    }
+
+    private static float CalculateMovementPredictability(int sampleCount, float path,
+        float absSpeedSum, float startX, float endX)
+    {
+        if (sampleCount < 2 || path < 0.05f) return 0f;
+        float meanSpeed = absSpeedSum / Mathf.Max(1, sampleCount - 1);
+        float speedScore = Mathf.Clamp01(meanSpeed / 4.5f);
+        float directness = Mathf.Clamp01(Mathf.Abs(endX - startX) / path);
+        // 始终朝同一方向移动时接近 1；来回折返时只保留较低的预判价值。
+        return Mathf.Clamp01(speedScore * Mathf.Lerp(0.28f, 1f, directness));
+    }
+
+    private static float CalculatePositionStability(int sampleCount, float sum, float squareSum)
+    {
+        if (sampleCount < 2) return 0f;
+        float mean = sum / sampleCount;
+        float variance = Mathf.Max(0f, squareSum / sampleCount - mean * mean);
+        return 1f - Mathf.Clamp01(Mathf.Sqrt(variance) / 3.5f);
     }
 
     private void OnGUI()
