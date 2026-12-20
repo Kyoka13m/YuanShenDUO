@@ -47,9 +47,12 @@ public class BeeSpawner : MonoBehaviour
         }
     }
 
-    private void Awake()
+    private void Awake() => RefreshOpening();
+
+    public void RefreshOpening()
     {
         int wins = HiveProgressStore.Current.GuardianKills;
+        Opening = default;
         if (wins > 0) Opening = wins % 2 == 1 ? GuardianOpening.Honey : GuardianOpening.Summon;
     }
 

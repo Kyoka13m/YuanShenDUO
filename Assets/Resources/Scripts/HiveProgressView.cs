@@ -46,6 +46,11 @@ public sealed class HiveProgressView : MonoBehaviour
         airHint.text = level >= HiveGrowth.AirDashLevel ? "二段跳与空中冲刺共用一次机会，落地恢复。" :
             level >= HiveGrowth.DoubleJumpLevel ? "空中再按跳跃键可二段跳，落地恢复。" : "击败守护者，升级解锁新的招式。";
         hudRank.text = $"Lv. {level}     {progress.Experience} / {HiveGrowth.RequiredExperience(level)} 经验";
+        if (level >= HiveGrowth.MaxLevel)
+        {
+            nextReward.text = "森林守护者";
+            hudRank.text = $"Lv. {level}    森林守护者";
+        }
     }
 
     public void SetCombatVisible(bool visible) => hudRank.gameObject.SetActive(visible);
@@ -64,6 +69,17 @@ public sealed class HiveProgressView : MonoBehaviour
         rewardIcon.rectTransform.localRotation = Quaternion.identity;
         animationTime = 0f;
         animating = win != null;
+        if (resultLevel >= HiveGrowth.MaxLevel && (win == null || win.previousLevel >= HiveGrowth.MaxLevel))
+        {
+            animating = false;
+            rankChange.text = $"森林守护者    Lv. {resultLevel}";
+            rewardIcon.sprite = SpriteFor(HiveGrowth.MaxLevel);
+            rewardName.text = "试炼圆满";
+            rewardDetail.text = "再次挑战，刷新自己的纪录。";
+            experienceAward.text = "满级";
+            DrawExperience(1, 1);
+            return;
+        }
         if (win == null)
         {
             ShowReward(resultLevel + 1);
@@ -117,8 +133,9 @@ public sealed class HiveProgressView : MonoBehaviour
     private void DrawExperience(long xp, long threshold)
     {
         RectTransform strip = experienceFill.rectTransform;
-        strip.anchorMax = new Vector2((float)((double)xp / threshold), 1f);
-        experienceCount.text = $"{xp} / {threshold} 经验";
+        bool full = resultLevel >= HiveGrowth.MaxLevel && (!animating || revealed);
+        strip.anchorMax = new Vector2(full ? 1f : (float)((double)xp / threshold), 1f);
+        experienceCount.text = full ? "已达满级" : $"{xp} / {threshold} 经验";
     }
 
     private void AnimateIcon(float t)

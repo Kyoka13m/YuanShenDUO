@@ -194,7 +194,7 @@ public sealed class AdaptiveAI : MonoBehaviour
 
     private void OnRoundFinished(bool victory)
     {
-        AppendCurveEntry(victory ? "victory" : "defeat");
+        if (!HiveProgressStore.Current.IsDemo) AppendCurveEntry(victory ? "victory" : "defeat");
     }
 
     private void Update()

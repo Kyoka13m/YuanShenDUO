@@ -4,6 +4,8 @@ public enum HiveReward { GroundDash, Vitality, DoubleJump, AttackSpeed, FastFall
 
 public static class HiveGrowth
 {
+    // The last attack-speed reward completes the campaign.
+    public const int MaxLevel = 23;
     public const int GroundDashLevel = 2;
     public const int DoubleJumpLevel = 4;
     public const int FastFallLevel = 6;

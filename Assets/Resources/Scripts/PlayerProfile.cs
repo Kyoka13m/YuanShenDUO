@@ -137,7 +137,7 @@ public sealed class PlayerProfile : MonoBehaviour
     private void OnRoundFinished(bool victory)
     {
         Refresh(force: true);
-        SaveProfile();
+        if (!HiveProgressStore.Current.IsDemo) SaveProfile();
     }
 
     private void OnAttack()
@@ -278,6 +278,7 @@ public sealed class PlayerProfile : MonoBehaviour
         histAggression = histRollDependency = histGreed = histDeathRate = histAttackInterval = histMeanX = 0f;
         histMovementPredictability = histPositionStability = histReactionLatency = 0f;
         histStrength = 0f;
+        if (HiveProgressStore.Current.IsDemo) return;
         try
         {
             string indexPath = Path.Combine(PlayerBehaviorTracker.LogDirectory, "index.json");

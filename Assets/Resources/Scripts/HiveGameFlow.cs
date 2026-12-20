@@ -7,7 +7,9 @@ using UnityEngine.UI;
 [DisallowMultipleComponent]
 public sealed class HiveGameFlow : MonoBehaviour
 {
-    private enum Screen { Title, Playing, Paused, Finishing, Results, Profile, Loading }
+    private enum Screen { Title, Playing, Paused, Finishing, Ending, Results, Profile, Loading }
+    private HiveStory story;
+    private static bool returnToMenu;
 
     [SerializeField] private Player player;
     [SerializeField] private BeeSpawner spawner;
@@ -61,6 +63,7 @@ public sealed class HiveGameFlow : MonoBehaviour
     {
         active = null;
         restartScene = null;
+        returnToMenu = false;
     }
 
     private void Awake()
@@ -68,12 +71,14 @@ public sealed class HiveGameFlow : MonoBehaviour
         active = this;
         playerHealth = player.GetComponent<Health>();
         profileView = new HiveProfileView(titleScreen, resultScreen, resultHeading.font, OpenProfile, CloseProfile);
+        story = new HiveStory(titleScreen.transform.parent, resultHeading.font, feedback, PrepareReveal, Begin, ShowResults, OpenProfile, ToggleAudio);
         progressView.Refresh(HiveProgressStore.Current);
         trialView.RefreshCollection(HiveProgressStore.Current.Records.badges);
         bool replay = restartScene == gameObject.scene.path;
         restartScene = null;
         Show(replay ? Screen.Playing : Screen.Title);
-        if (replay) RoundStarted?.Invoke();
+        if (!replay) story.Title(returnToMenu);
+        returnToMenu = false;
     }
 
     private void OnEnable()
@@ -93,7 +98,8 @@ public sealed class HiveGameFlow : MonoBehaviour
         UpdateAirAction(player.AirActionAvailable);
         UpdateAudioLabels();
         feedback.PlayMusic(false);
-        Focus(screen == Screen.Title ? startButton : null);
+        Focus(null);
+        if (screen == Screen.Playing) RoundStarted?.Invoke();
     }
 
     private void OnDisable()
@@ -113,6 +119,7 @@ public sealed class HiveGameFlow : MonoBehaviour
 
     private void OnDestroy()
     {
+        story?.Dispose();
         if (active == this)
         {
             Time.timeScale = 1f;
@@ -122,6 +129,11 @@ public sealed class HiveGameFlow : MonoBehaviour
 
     private void Update()
     {
+        if (screen == Screen.Title || screen == Screen.Ending)
+        {
+            story.Tick();
+            return;
+        }
         if (screen == Screen.Playing)
         {
             elapsed += Time.deltaTime;
@@ -140,12 +152,46 @@ public sealed class HiveGameFlow : MonoBehaviour
             {
                 Destroy(banner.gameObject);
             }
-            Show(Screen.Results);
-            profileView.SetResult();
-            progressView.ShowResult(HiveProgressStore.Current, roundResult.Victory, player.BaseMaxHealth);
-            Focus(retryButton);
+            if (roundResult.Victory != null && roundResult.Victory.previousLevel < HiveGrowth.MaxLevel &&
+                HiveProgressStore.Current.Level >= HiveGrowth.MaxLevel)
+            {
+                Show(Screen.Ending);
+                story.FinishCampaign();
+            }
+            else ShowResults();
         }
         else if (screen == Screen.Profile && Input.GetKeyDown(KeyCode.Escape)) CloseProfile();
+    }
+
+    private void ShowResults()
+    {
+        Show(Screen.Results);
+        if (progressView.enabled) PrepareResults();
+        progressView.enabled = true;
+        Focus(retryButton);
+    }
+
+    private void PrepareResults()
+    {
+        profileView.SetResult();
+        progressView.ShowResult(HiveProgressStore.Current, roundResult.Victory, player.BaseMaxHealth);
+    }
+
+    // Reveal the destination behind the curtain before enabling controls or
+    // starting the round clock. The results animation begins after the fade.
+    private void PrepareReveal(bool ending)
+    {
+        healthHud.SetActive(true);
+        if (ending)
+        {
+            resultScreen.SetActive(true);
+            progressView.enabled = false;
+            PrepareResults();
+            return;
+        }
+        ApplySlot();
+        objectiveHud.SetActive(true);
+        progressView.SetCombatVisible(true);
     }
 
     private void OpenProfile()
@@ -164,13 +210,23 @@ public sealed class HiveGameFlow : MonoBehaviour
     {
         if (screen != Screen.Profile) return;
         Show(profileOrigin);
-        Focus(profileOrigin == Screen.Title ? profileView.TitleEntry : profileView.ResultEntry);
+        Focus(profileOrigin == Screen.Title ? null : profileView.ResultEntry);
+    }
+
+    private void ApplySlot()
+    {
+        var progress = HiveProgressStore.Current;
+        player.ApplyLevel(progress.Level);
+        progressView.Refresh(progress);
+        trialView.RefreshCollection(progress.Records.badges);
+        spawner.RefreshOpening();
+        UpdateAirAction(player.AirActionAvailable);
     }
 
     public void Begin()
     {
         if (screen != Screen.Title) return;
-        HiveFeedback.Play(HiveFeedback.Sound.Menu);
+        if (!objectiveHud.activeSelf) ApplySlot();
         Show(Screen.Playing);
         Focus(null);
         RoundStarted?.Invoke();
@@ -216,6 +272,7 @@ public sealed class HiveGameFlow : MonoBehaviour
         if (screen == Screen.Paused) RoundAbandoned?.Invoke();
         RetryPendingSave();
         restartScene = replay ? gameObject.scene.path : null;
+        returnToMenu = !replay;
         screen = Screen.Loading;
         SceneManager.LoadSceneAsync(gameObject.scene.buildIndex, LoadSceneMode.Single);
     }
@@ -226,11 +283,12 @@ public sealed class HiveGameFlow : MonoBehaviour
         bool playing = next == Screen.Playing;
         Time.timeScale = playing || next == Screen.Finishing ? 1f : 0f;
         player.SetControlsEnabled(playing);
-        healthHud.SetActive(next != Screen.Title && next != Screen.Profile);
+        healthHud.SetActive(next != Screen.Title && next != Screen.Profile && next != Screen.Ending);
         objectiveHud.SetActive(playing);
         if (airActionLabel != null) airActionLabel.gameObject.SetActive(playing && HiveProgressStore.Current.Level >= HiveGrowth.DoubleJumpLevel);
         progressView.SetCombatVisible(playing);
-        titleScreen.SetActive(next == Screen.Title);
+        titleScreen.SetActive(false);
+        story.Visible(next == Screen.Title || next == Screen.Ending);
         pauseScreen.SetActive(next == Screen.Paused);
         resultScreen.SetActive(next == Screen.Results);
         profileView.Page.SetActive(next == Screen.Profile);
@@ -334,9 +392,13 @@ public sealed class HiveGameFlow : MonoBehaviour
             progressView.ShowResult(progress, roundResult.Victory, player.BaseMaxHealth);
     }
 
-    private static string VictoryMessage(HiveProgressStore progress) => progress.HasPendingWins
-        ? "讨伐记录待写入磁盘，将在重开时重试。"
-        : $"蜂群守护者已击败   ·   累计讨伐 {progress.GuardianKills} 次";
+    private static string VictoryMessage(HiveProgressStore progress)
+    {
+        if (progress.HasPendingWins) return "讨伐记录待写入磁盘，将在重开时重试。";
+        if (progress.GuardianKills == 1) return "「好剑法！下次我可要换招了。」";
+        if (progress.Level >= HiveGrowth.MaxLevel) return $"森林守护者   ·   累计讨伐 {progress.GuardianKills} 次";
+        return $"累计讨伐 {progress.GuardianKills} 次   ·   Lv. {HiveGrowth.MaxLevel} 开启终章";
+    }
 
     private static string FormatTime(int seconds) => $"{seconds / 60:00}:{seconds % 60:00}";
 
@@ -378,7 +440,7 @@ public sealed class HiveGameFlow : MonoBehaviour
     private void DisplayRoundRecord(HiveProgressStore progress)
     {
         resultMessage.text = roundResult.Victory != null ? VictoryMessage(progress) :
-            progress.HasPendingChanges ? "本场纪录待写入磁盘，将在重开时重试。" : "你的生命已耗尽。";
+            progress.HasPendingChanges ? "本场纪录待写入磁盘，将在重开时重试。" : "「站起来，剑士。我们再试一次！」";
         int seconds = Mathf.FloorToInt(elapsed);
         int kills = Mathf.Min(spawner.BeeKillCount, spawner.killsToAwaken);
         int? best = progress.FastestClearSeconds;

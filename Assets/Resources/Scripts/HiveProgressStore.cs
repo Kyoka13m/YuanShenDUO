@@ -18,7 +18,7 @@ public sealed class HiveVictory
 
 public sealed class HiveProgressStore
 {
-    private const int CurrentVersion = 2;
+    private const int CurrentVersion = 3;
 
     [Serializable]
     private sealed class SaveData
@@ -43,20 +43,56 @@ public sealed class HiveProgressStore
             if (win == null) return;
             win.previousLevel = level;
             win.previousExperience = experience;
-            win.experienceGained = HiveGrowth.BossExperience(level);
+            win.experienceGained = level >= HiveGrowth.MaxLevel ? 0 : HiveGrowth.BossExperience(level);
             experience += win.experienceGained;
             while (experience >= HiveGrowth.RequiredExperience(level))
             {
                 experience -= HiveGrowth.RequiredExperience(level);
                 level++;
             }
+            if (level >= HiveGrowth.MaxLevel) experience = 0;
             guardianDefeats.Add(win);
         }
     }
 
     private static HiveProgressStore current;
-    public static HiveProgressStore Current => current ?? (current = new HiveProgressStore(
-        Path.Combine(Application.persistentDataPath, "hive-progress.json")));
+    public static string LegacyPath => Path.Combine(Application.persistentDataPath, "hive-progress.json");
+    public static HiveProgressStore Current => current ?? (current = new HiveProgressStore(LegacyPath));
+    public bool IsDemo => path == null;
+    public string HistoryDirectory => path == LegacyPath ? Path.Combine(Application.persistentDataPath, "BehaviorLogs")
+        : Path.Combine(Application.persistentDataPath, "HiveHistory", IsDemo ? "Preview" : Path.GetFileNameWithoutExtension(path));
+
+    public static bool Select(HiveProgressStore slot)
+    {
+        if (slot == null || !Current.Flush()) return false;
+        current = slot;
+        PlayerBehaviorTracker.ReloadHistory();
+        return true;
+    }
+
+    public static HiveProgressStore Demo(string json) => new HiveProgressStore(null, Parse(json));
+
+    private HiveProgressStore(string file, SaveData save)
+    {
+        path = file;
+        data = save ?? throw new ArgumentException("Invalid save");
+    }
+
+    public static HiveProgressStore CreateSlot(string file)
+    {
+        var slot = new HiveProgressStore(file, SaveData.NewGame());
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        using (var stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+            writer.Write(JsonUtility.ToJson(slot.data, true));
+        return slot;
+    }
+
+    public static HiveProgressStore OpenSlot(string file)
+    {
+        var save = Read(file) ?? Read(file + ".bak");
+        return save == null ? null : new HiveProgressStore(file, save);
+    }
 
     private readonly string path;
     private readonly List<HiveRoundResult> pending = new List<HiveRoundResult>();
@@ -105,6 +141,11 @@ public sealed class HiveProgressStore
             marks = marks
         } : null;
         var result = new HiveRoundResult(win, marks, data.records);
+        if (IsDemo)
+        {
+            data.Apply(result);
+            return result;
+        }
         if (!victory && !marks.AddsTo(data.records)) return result;
         pending.Add(result);
         if (!Flush()) data.Apply(result);
@@ -160,28 +201,43 @@ public sealed class HiveProgressStore
         try { json = File.ReadAllText(file); }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
+        return Parse(json);
+    }
+
+    private static SaveData Parse(string json)
+    {
         SaveData save;
         try { save = JsonUtility.FromJson<SaveData>(json); }
         catch (ArgumentException) { return null; }
         if (save != null && save.version > CurrentVersion)
             throw new NotSupportedException("存档版本比当前游戏更新。");
         if (save == null || save.version < 1 || save.guardianDefeats == null || !save.records.IsValid ||
-            save.level < 1 || save.level - 1 != save.guardianDefeats.Count ||
+            save.level < 1 ||
             save.experience < 0 || save.experience >= HiveGrowth.RequiredExperience(save.level)) return null;
 
         // A truncated or partially deserialized ledger must fall back to the backup.
         var ids = new HashSet<string>();
         long carried = 0;
+        int rank = 1;
+        bool capped = false;
         for (int i = 0; i < save.guardianDefeats.Count; i++)
         {
             HiveVictory win = save.guardianDefeats[i];
             if (win == null || string.IsNullOrEmpty(win.id) || !ids.Add(win.id) || win.utcSeconds <= 0 ||
-                win.durationSeconds < 0 || win.previousLevel != i + 1 || win.previousExperience != carried ||
-                win.experienceGained != HiveGrowth.BossExperience(i + 1) ||
+                win.durationSeconds < 0 || win.previousLevel != rank ||
                 !win.marks.IsValid || win.marks.AddsTo(save.records)) return null;
-            carried += win.experienceGained - HiveGrowth.RequiredExperience(i + 1);
+            // Older campaigns could grow beyond 23. Preserve their earned stats and ledger.
+            if (rank >= HiveGrowth.MaxLevel && save.version >= 3 && win.experienceGained == 0)
+            {
+                if (win.previousExperience != 0) return null;
+                capped = true;
+                continue;
+            }
+            if (capped || win.previousExperience != carried || win.experienceGained != HiveGrowth.BossExperience(rank)) return null;
+            carried += win.experienceGained - HiveGrowth.RequiredExperience(rank++);
         }
-        if (save.experience != carried) return null;
+        if (rank != save.level || save.experience != (save.version >= 3 && rank >= HiveGrowth.MaxLevel ? 0 : carried)) return null;
+        if (rank >= HiveGrowth.MaxLevel) save.experience = 0;
         save.version = CurrentVersion;
         return save;
     }

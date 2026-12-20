@@ -1,0 +1,206 @@
+{
+  "version": 3,
+  "level": 23,
+  "experience": 0,
+  "guardianDefeats": [
+    {
+      "id": "demo-1",
+      "utcSeconds": 1780000100,
+      "durationSeconds": 89,
+      "previousLevel": 1,
+      "previousExperience": 0,
+      "experienceGained": 120,
+      "marks": {}
+    },
+    {
+      "id": "demo-2",
+      "utcSeconds": 1780000200,
+      "durationSeconds": 88,
+      "previousLevel": 2,
+      "previousExperience": 20,
+      "experienceGained": 160,
+      "marks": {}
+    },
+    {
+      "id": "demo-3",
+      "utcSeconds": 1780000300,
+      "durationSeconds": 87,
+      "previousLevel": 3,
+      "previousExperience": 40,
+      "experienceGained": 200,
+      "marks": {}
+    },
+    {
+      "id": "demo-4",
+      "utcSeconds": 1780000400,
+      "durationSeconds": 86,
+      "previousLevel": 4,
+      "previousExperience": 60,
+      "experienceGained": 240,
+      "marks": {}
+    },
+    {
+      "id": "demo-5",
+      "utcSeconds": 1780000500,
+      "durationSeconds": 85,
+      "previousLevel": 5,
+      "previousExperience": 80,
+      "experienceGained": 280,
+      "marks": {}
+    },
+    {
+      "id": "demo-6",
+      "utcSeconds": 1780000600,
+      "durationSeconds": 84,
+      "previousLevel": 6,
+      "previousExperience": 100,
+      "experienceGained": 320,
+      "marks": {}
+    },
+    {
+      "id": "demo-7",
+      "utcSeconds": 1780000700,
+      "durationSeconds": 83,
+      "previousLevel": 7,
+      "previousExperience": 120,
+      "experienceGained": 360,
+      "marks": {}
+    },
+    {
+      "id": "demo-8",
+      "utcSeconds": 1780000800,
+      "durationSeconds": 82,
+      "previousLevel": 8,
+      "previousExperience": 140,
+      "experienceGained": 400,
+      "marks": {}
+    },
+    {
+      "id": "demo-9",
+      "utcSeconds": 1780000900,
+      "durationSeconds": 81,
+      "previousLevel": 9,
+      "previousExperience": 160,
+      "experienceGained": 440,
+      "marks": {}
+    },
+    {
+      "id": "demo-10",
+      "utcSeconds": 1780001000,
+      "durationSeconds": 80,
+      "previousLevel": 10,
+      "previousExperience": 180,
+      "experienceGained": 480,
+      "marks": {}
+    },
+    {
+      "id": "demo-11",
+      "utcSeconds": 1780001100,
+      "durationSeconds": 79,
+      "previousLevel": 11,
+      "previousExperience": 200,
+      "experienceGained": 520,
+      "marks": {}
+    },
+    {
+      "id": "demo-12",
+      "utcSeconds": 1780001200,
+      "durationSeconds": 78,
+      "previousLevel": 12,
+      "previousExperience": 220,
+      "experienceGained": 560,
+      "marks": {}
+    },
+    {
+      "id": "demo-13",
+      "utcSeconds": 1780001300,
+      "durationSeconds": 77,
+      "previousLevel": 13,
+      "previousExperience": 240,
+      "experienceGained": 600,
+      "marks": {}
+    },
+    {
+      "id": "demo-14",
+      "utcSeconds": 1780001400,
+      "durationSeconds": 76,
+      "previousLevel": 14,
+      "previousExperience": 260,
+      "experienceGained": 640,
+      "marks": {}
+    },
+    {
+      "id": "demo-15",
+      "utcSeconds": 1780001500,
+      "durationSeconds": 75,
+      "previousLevel": 15,
+      "previousExperience": 280,
+      "experienceGained": 680,
+      "marks": {}
+    },
+    {
+      "id": "demo-16",
+      "utcSeconds": 1780001600,
+      "durationSeconds": 74,
+      "previousLevel": 16,
+      "previousExperience": 300,
+      "experienceGained": 720,
+      "marks": {}
+    },
+    {
+      "id": "demo-17",
+      "utcSeconds": 1780001700,
+      "durationSeconds": 73,
+      "previousLevel": 17,
+      "previousExperience": 320,
+      "experienceGained": 760,
+      "marks": {}
+    },
+    {
+      "id": "demo-18",
+      "utcSeconds": 1780001800,
+      "durationSeconds": 72,
+      "previousLevel": 18,
+      "previousExperience": 340,
+      "experienceGained": 800,
+      "marks": {}
+    },
+    {
+      "id": "demo-19",
+      "utcSeconds": 1780001900,
+      "durationSeconds": 71,
+      "previousLevel": 19,
+      "previousExperience": 360,
+      "experienceGained": 840,
+      "marks": {}
+    },
+    {
+      "id": "demo-20",
+      "utcSeconds": 1780002000,
+      "durationSeconds": 70,
+      "previousLevel": 20,
+      "previousExperience": 380,
+      "experienceGained": 880,
+      "marks": {}
+    },
+    {
+      "id": "demo-21",
+      "utcSeconds": 1780002100,
+      "durationSeconds": 69,
+      "previousLevel": 21,
+      "previousExperience": 400,
+      "experienceGained": 920,
+      "marks": {}
+    },
+    {
+      "id": "demo-22",
+      "utcSeconds": 1780002200,
+      "durationSeconds": 68,
+      "previousLevel": 22,
+      "previousExperience": 420,
+      "experienceGained": 960,
+      "marks": {}
+    }
+  ],
+  "records": {}
+}

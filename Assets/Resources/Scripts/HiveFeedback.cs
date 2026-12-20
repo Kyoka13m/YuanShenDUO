@@ -43,6 +43,8 @@ public sealed class HiveFeedback : MonoBehaviour
     private int nextSpark;
     private int visibleSparks;
     private float musicVolume;
+    private AudioClip letter;
+    public bool LettersEnabled { get; private set; }
 
     public bool Muted { get; private set; }
 
@@ -50,6 +52,20 @@ public sealed class HiveFeedback : MonoBehaviour
     {
         active = this;
         musicVolume = music.volume;
+        LettersEnabled = PlayerPrefs.GetInt("Hive.Letters", 1) != 0;
+        // A short, softly gated pulse. Pitch varies with the line and speaker.
+        const int rate = 24000;
+        var samples = new float[840];
+        for (int i = 0; i < samples.Length; i++)
+        {
+            float t = (float)i / samples.Length;
+            float pulse = i % 48 < 17 ? 1f : -.55f;
+            samples[i] = .18f * pulse * Mathf.Min(1, t * 14) * (1 - t) * (1 - t);
+        }
+        letter = AudioClip.Create("Wax pulse", samples.Length, 1, rate, false);
+        letter.SetData(samples, 0);
+        voice = gameObject.AddComponent<AudioSource>();
+        voice.playOnAwake = false;
         ApplyMute(PlayerPrefs.GetInt(MutePreference, 0) != 0);
         for (int i = 0; i < sparks.Length; i++)
         {
@@ -73,8 +89,28 @@ public sealed class HiveFeedback : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (letter != null) Destroy(letter);
         if (active == this) active = null;
     }
+
+    private AudioSource voice;
+
+    public void ToggleLetters()
+    {
+        LettersEnabled = !LettersEnabled;
+        PlayerPrefs.SetInt("Hive.Letters", LettersEnabled ? 1 : 0);
+        PlayerPrefs.Save();
+        TypeLetter(1, false);
+    }
+
+    public void TypeLetter(int index, bool deep)
+    {
+        if (Muted || !LettersEnabled) return;
+        voice.pitch = (deep ? .66f : 1f) * (1 + (index * 7 % 5) * .035f);
+        voice.PlayOneShot(letter);
+    }
+
+    public void FadeMusic(float amount) => music.volume = musicVolume * Mathf.Clamp01(amount);
 
     public void PlayMusic(bool guardian)
     {
@@ -106,6 +142,7 @@ public sealed class HiveFeedback : MonoBehaviour
         Muted = muted;
         music.mute = muted;
         effects.mute = muted;
+        voice.mute = muted;
     }
 
     public static void Play(Sound sound)

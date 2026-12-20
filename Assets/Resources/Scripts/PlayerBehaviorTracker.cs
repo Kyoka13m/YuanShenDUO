@@ -140,7 +140,15 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
         return fromHistory ? Memory.Style : current;
     }
 
-    public static string LogDirectory => Path.Combine(Application.persistentDataPath, "BehaviorLogs");
+    public static string LogDirectory => HiveProgressStore.Current.HistoryDirectory;
+
+    public static void ReloadHistory()
+    {
+        if (instance == null) return;
+        LastRound = null;
+        instance.recent.Clear();
+        instance.LoadHistory();
+    }
 
     // 实时统计只读出口（PlayerProfile 画像层读取，不影响采集逻辑）。
     public bool IsRecording => recording;
@@ -249,8 +257,6 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
             flow.RoundStarted += OnRoundStarted;
             flow.RoundFinished += OnRoundFinished;
             flow.RoundAbandoned += OnRoundAbandoned;
-            // 再战重进场景时 RoundStarted 可能早于本组件绑定，用状态补启动。
-            if (flow.IsPlaying && !recording) OnRoundStarted();
         }
     }
 
@@ -445,7 +451,7 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
     {
         try
         {
-            if (Directory.Exists(LogDirectory))
+            if (!HiveProgressStore.Current.IsDemo && Directory.Exists(LogDirectory))
             {
                 // The files are authoritative even if a previous index write failed.
                 string[] paths = Directory.GetFiles(LogDirectory, "session_*.json");
@@ -531,6 +537,7 @@ public sealed class PlayerBehaviorTracker : MonoBehaviour
             RefreshMemory();
         }
 
+        if (HiveProgressStore.Current.IsDemo) return;
         try
         {
             Directory.CreateDirectory(LogDirectory);
